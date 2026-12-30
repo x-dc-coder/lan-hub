@@ -165,9 +165,13 @@ def shutdown_device(
             "StrictHostKeyChecking=accept-new",
             "-o",
             "ConnectTimeout=3",
-            target,
-            remote_cmd,
         ]
+        if device.ssh_identity:
+            ident = device.ssh_identity.strip()
+            if not ident or ident.startswith("-") or any(c in ident for c in ("\x00", "\r", "\n")):
+                raise ActionError(f"ssh_identity 非法：{device.ssh_identity!r}")
+            cmd.extend(["-i", ident, "-o", "IdentitiesOnly=yes"])
+        cmd.extend([target, remote_cmd])
         runner = _default_ssh_runner if ssh_runner is None else ssh_runner
         try:
             code, stdout, stderr = runner(cmd, float(timeout_sec))

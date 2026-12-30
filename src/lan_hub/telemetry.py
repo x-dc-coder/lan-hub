@@ -104,108 +104,37 @@ _LINUX_PROBE_SCRIPT = (
 )
 _SSH_READONLY_PROBE_CMD = f"python3 -c {shlex.quote(_LINUX_PROBE_SCRIPT)}"
 
-# 远端固定只读 Windows PowerShell 采集脚本（UTF-16LE Base64 编码，防 CLIXML 与编码污染）
-_WINDOWS_PROBE_SCRIPT = """$ProgressPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$ErrorActionPreference = 'SilentlyContinue'
-$cpus = @(Get-CimInstance Win32_Processor)
-$cores = ($cpus | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
-if (-not $cores -or $cores -lt 1) { $cores = [Environment]::ProcessorCount }
-$cpuPct = ($cpus | Measure-Object -Property LoadPercentage -Average).Average
-if ($null -ne $cpuPct) { $cpuPct = [math]::Round([double]$cpuPct, 1) }
-$maxMhz = ($cpus | Measure-Object -Property MaxClockSpeed -Maximum).Maximum
-if ($maxMhz -and $maxMhz -gt 0) {
-  $ghz = [math]::Round([double]$maxMhz / 1000.0, 2)
-  $cpuDetail = "$cores 核 · $ghz GHz"
-} else {
-  $cpuDetail = "$cores 核"
-}
-$os = Get-CimInstance Win32_OperatingSystem
-$memTotalMb = $null; $memAvailMb = $null; $memUsedMb = $null; $memPct = $null; $uptimeSec = $null
-if ($os) {
-  $memTotalMb = [math]::Round([double]$os.TotalVisibleMemorySize / 1024.0, 1)
-  $memAvailMb = [math]::Round([double]$os.FreePhysicalMemory / 1024.0, 1)
-  $memUsedMb = [math]::Round([math]::Max(0.0, $memTotalMb - $memAvailMb), 1)
-  if ($memTotalMb -gt 0) { $memPct = [math]::Round(($memUsedMb / $memTotalMb) * 100.0, 1) }
-  if ($os.LastBootUpTime) { $uptimeSec = [math]::Round(((Get-Date) - $os.LastBootUpTime).TotalSeconds, 1) }
-}
-$p1 = @{}
-foreach ($p in Get-Process) {
-  $p1[$p.Id] = if ($null -ne $p.CPU) { [double]$p.CPU } else { 0.0 }
-}
-Start-Sleep -Milliseconds 350
-$items = @()
-$totalBytes = if ($memTotalMb -and $memTotalMb -gt 0) { $memTotalMb * 1048576.0 } else { 0.0 }
-$denom = 0.35 * [double]$cores
-foreach ($p in Get-Process) {
-  $c2 = if ($null -ne $p.CPU) { [double]$p.CPU } else { 0.0 }
-  $c1 = if ($p1.ContainsKey($p.Id)) { $p1[$p.Id] } else { $c2 }
-  $dc = [math]::Max(0.0, $c2 - $c1)
-  $pCpu = if ($denom -gt 0) { [math]::Round([math]::Min(100.0, ($dc / $denom) * 100.0), 1) } else { 0.0 }
-  $rssBytes = [double]$p.WorkingSet64
-  $rssMb = [math]::Round($rssBytes / 1048576.0, 1)
-  $pMem = if ($totalBytes -gt 0) { [math]::Round(($rssBytes / $totalBytes) * 100.0, 1) } else { 0.0 }
-  $thr = if ($p.Threads) { [int]$p.Threads.Count } else { 0 }
-  $items += [pscustomobject]@{
-    pid = [int]$p.Id
-    name = [string]$p.ProcessName
-    state = 'R'
-    rss_mb = $rssMb
-    threads = $thr
-    cpu_pct = $pCpu
-    mem_pct = $pMem
-  }
-}
-$topCpu = $items | Sort-Object -Property @{Expression='cpu_pct';Descending=$true}, @{Expression='rss_mb';Descending=$true} | Select-Object -First 8
-$topMem = $items | Sort-Object -Property @{Expression='rss_mb';Descending=$true}, @{Expression='cpu_pct';Descending=$true} | Select-Object -First 12
-$seen = @{}
-$procs = @()
-foreach ($it in @($topCpu) + @($topMem)) {
-  if ($null -eq $it -or $seen.ContainsKey($it.pid)) { continue }
-  $seen[$it.pid] = $true
-  $procs += $it
-  if ($procs.Count -ge 15) { break }
-}
-$gpu = $null
-$nvsmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
-if ($nvsmi) {
-  $rawGpu = & $nvsmi.Source --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit --format=csv,noheader,nounits 2>$null
-  if ($LASTEXITCODE -eq 0 -and $rawGpu) {
-    $line = ($rawGpu | Select-Object -First 1) -split ','
-    if ($line.Count -ge 7) {
-      $inv = [System.Globalization.CultureInfo]::InvariantCulture
-      $ns = [System.Globalization.NumberStyles]::Float
-      $parseF = { param($s) $v = 0.0; if ([double]::TryParse(($s.Trim()), $ns, $inv, [ref]$v)) { [math]::Round($v, 1) } else { $null } }
-      $mu = & $parseF $line[2]
-      $mt = & $parseF $line[3]
-      $vp = if ($null -ne $mu -and $null -ne $mt -and $mt -gt 0) { [math]::Round([math]::Min(100.0, [math]::Max(0.0, ($mu / $mt) * 100.0)), 1) } else { $null }
-      $gpu = [ordered]@{
-        model = $line[0].Trim()
-        util_pct = & $parseF $line[1]
-        vram_used_mb = $mu
-        vram_total_mb = $mt
-        vram_pct = $vp
-        temp_c = & $parseF $line[4]
-        power_w = & $parseF $line[5]
-        power_max_w = & $parseF $line[6]
-      }
-    }
-  }
-}
-$out = [ordered]@{
-  cpu_pct = $cpuPct
-  cpu_cores = [int]$cores
-  cpu_detail = $cpuDetail
-  mem_total_mb = $memTotalMb
-  mem_used_mb = $memUsedMb
-  mem_available_mb = $memAvailMb
-  mem_used_pct = $memPct
-  uptime_sec = $uptimeSec
-  gpu = $gpu
-  processes = $procs
-}
-$out | ConvertTo-Json -Compress -Depth 4
-"""
+# 远端固定只读 Windows PowerShell 采集脚本（紧凑编写确保 Base64 编码 < 6000，兼容所有 Windows OpenSSH Shell）
+_WINDOWS_PROBE_SCRIPT = (
+    "$ProgressPreference='SilentlyContinue';$ErrorActionPreference='SilentlyContinue';"
+    "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+    "$cs=@(Get-CimInstance Win32_Processor);"
+    "$nc=($cs|Measure NumberOfLogicalProcessors -Sum).Sum;if(!$nc){$nc=[Environment]::ProcessorCount};"
+    "$cp=($cs|Measure LoadPercentage -Avg).Average;if($null -ne $cp){$cp=[math]::Round([double]$cp,1)};"
+    "$mx=($cs|Measure MaxClockSpeed -Max).Maximum;"
+    "$cd=if($mx -gt 0){\"{0} 核 · {1} GHz\" -f [int]$nc,[math]::Round($mx/1000,2)}else{\"{0} 核\" -f [int]$nc};"
+    "$os=Get-CimInstance Win32_OperatingSystem;"
+    "$mt=$ma=$mu=$mp=$up=$null;"
+    "if($os){$mt=[math]::Round($os.TotalVisibleMemorySize/1024,1);$ma=[math]::Round($os.FreePhysicalMemory/1024,1);"
+    "$mu=[math]::Round([math]::Max(0,$mt-$ma),1);if($mt -gt 0){$mp=[math]::Round($mu/$mt*100,1)};"
+    "if($os.LastBootUpTime){$up=[math]::Round(((Get-Date)-$os.LastBootUpTime).TotalSeconds,1)}};"
+    "$p1=@{};foreach($p in Get-Process){$p1[$p.Id]=[double]($p.CPU)};"
+    "Start-Sleep -Milliseconds 350;"
+    "$tb=$mt*1048576;$dn=0.35*[double]$nc;$it=@();"
+    "foreach($p in Get-Process){$c2=[double]($p.CPU);$c1=if($p1.ContainsKey($p.Id)){$p1[$p.Id]}else{$c2};"
+    "$pc=if($dn -gt 0){[math]::Round([math]::Min(100,[math]::Max(0,$c2-$c1)/$dn*100),1)}else{0.0};"
+    "$rb=[double]$p.WorkingSet64;$rm=[math]::Round($rb/1048576,1);"
+    "$pm=if($tb -gt 0){[math]::Round($rb/$tb*100,1)}else{0.0};"
+    "$it+=[pscustomobject]@{pid=$p.Id;name=$p.ProcessName;state='R';rss_mb=$rm;threads=if($p.Threads){$p.Threads.Count}else{0};cpu_pct=$pc;mem_pct=$pm}};"
+    "$sn=@{};$pr=@();foreach($x in @($it|Sort cpu_pct,rss_mb -Desc|Select -First 8)+@($it|Sort rss_mb,cpu_pct -Desc|Select -First 12)){"
+    "if($x -and !$sn[$x.pid]){$sn[$x.pid]=1;$pr+=$x;if($pr.Count -ge 15){break}}};"
+    "$g=$null;$rg=& nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit --format=csv,noheader,nounits 2>$null;"
+    "if($LASTEXITCODE -eq 0 -and $rg){$ln=(($rg|Select -First 1)-split ',');if($ln.Count -ge 7){"
+    "$pf={param($s)$v=0.0;if([double]::TryParse($s.Trim(),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v)){[math]::Round($v,1)}else{$null}};"
+    "$vu=& $pf $ln[2];$vt=& $pf $ln[3];$vp=if($null -ne $vu -and $vt -gt 0){[math]::Round([math]::Min(100,$vu/$vt*100),1)}else{$null};"
+    "$g=[ordered]@{model=$ln[0].Trim();util_pct=& $pf $ln[1];vram_used_mb=$vu;vram_total_mb=$vt;vram_pct=$vp;temp_c=& $pf $ln[4];power_w=& $pf $ln[5];power_max_w=& $pf $ln[6]}}};"
+    "[ordered]@{cpu_pct=$cp;cpu_cores=[int]$nc;cpu_detail=$cd;mem_total_mb=$mt;mem_used_mb=$mu;mem_available_mb=$ma;mem_used_pct=$mp;uptime_sec=$up;gpu=$g;processes=$pr}|ConvertTo-Json -Compress -Depth 4"
+)
 _WINDOWS_PROBE_B64 = base64.b64encode(_WINDOWS_PROBE_SCRIPT.encode("utf-16le")).decode("ascii")
 _SSH_WINDOWS_PROBE_CMD = (
     f"powershell -NoProfile -NonInteractive -EncodedCommand {_WINDOWS_PROBE_B64}"

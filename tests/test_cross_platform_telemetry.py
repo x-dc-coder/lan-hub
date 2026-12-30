@@ -327,10 +327,11 @@ def test_ssh_readonly_windows_command_identity_and_dirty_stdout_json() -> None:
     assert "IdentitiesOnly=yes" in cmd
     remote_cmd = cmd[-1]
     assert remote_cmd.startswith("powershell -NoProfile -NonInteractive -EncodedCommand ")
+    assert len(remote_cmd) < 7500
     b64_part = remote_cmd.split("-EncodedCommand ", 1)[1].strip()
     decoded_ps = base64.b64decode(b64_part).decode("utf-16le")
-    assert "$ProgressPreference = 'SilentlyContinue'" in decoded_ps
-    assert "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8" in decoded_ps
+    assert "$ProgressPreference='SilentlyContinue'" in decoded_ps
+    assert "[Console]::OutputEncoding=[Text.Encoding]::UTF8" in decoded_ps
     assert "Win32_Processor" in decoded_ps
     assert "Win32_OperatingSystem" in decoded_ps
     assert "Get-Process" in decoded_ps
