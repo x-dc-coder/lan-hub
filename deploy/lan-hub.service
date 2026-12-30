@@ -1,0 +1,36 @@
+[Unit]
+Description=lan-hub LAN Local Control Hub (dc-pi:8443)
+After=network-online.target tailscaled.service dnsmasq.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lanhub
+Group=lanhub
+WorkingDirectory=/opt/lan-hub
+EnvironmentFile=/etc/lan-hub/env
+ExecStart=/opt/lan-hub/.venv/bin/lan-hub serve
+Restart=on-failure
+RestartSec=3
+
+# 安全加固与 SD 卡零写放大约束
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadOnlyPaths=/etc/lan-hub /run/dnsmasq.leases
+StandardOutput=journal
+StandardError=journal
+
+# 最小网络能力（非特权端口 8443 无需 CAP_NET_BIND_SERVICE）
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

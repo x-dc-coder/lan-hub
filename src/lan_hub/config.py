@@ -1,0 +1,238 @@
+"""最小配置与安全边界骨架（纯标准库，严禁硬编码密钥/密码）。"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+import ipaddress
+import os
+from pathlib import Path
+from urllib.parse import urlparse
+
+DEFAULT_BIND_HOST = "127.0.0.1"
+DEFAULT_BIND_PORT = 8443
+
+# 避开云端 monitor-panel 历史自动扫描网段 10000-19999
+RESERVED_SCAN_PORT_START = 10000
+RESERVED_SCAN_PORT_END = 19999
+
+DEFAULT_INVENTORY_PATH = Path("/etc/lan-hub/inventory.json")
+DEFAULT_DEVICES_PATH = Path("/etc/lan-hub/devices.yaml")
+DEFAULT_DNSMASQ_LEASES_PATH = Path("/run/dnsmasq.leases")
+DEFAULT_UPSNAP_URL = "http://127.0.0.1:8090"
+DEFAULT_UPSNAP_WAKE_PATH_TEMPLATE = "/api/upsnap/wake/{upsnap_id}"
+DEFAULT_WOL_BROADCAST_IP = "255.255.255.255"
+DEFAULT_TAILSCALE_EXPECTED_VERSION = "1.106.6"
+DEFAULT_SESSION_TTL_SEC = 86400
+
+# SD 卡零写放大约束：监控指标仅驻留内存 Ring Buffer
+DEFAULT_METRICS_RETENTION_SEC = 3600
+DEFAULT_METRICS_INTERVAL_SEC = 10
+
+MIN_ADMIN_PASSWORD_LEN = 12
+MIN_SESSION_SECRET_LEN = 24
+
+_FORBIDDEN_PLACEHOLDERS = frozenset(
+    {
+        "admin",
+        "changeme",
+        "change-me",
+        "default",
+        "example",
+        "password",
+        "placeholder",
+        "secret",
+        "todo",
+    }
+)
+
+
+class ConfigError(ValueError):
+    """配置缺失、越界或触发安全拒启条件时抛出。"""
+
+
+def _parse_bool(raw: str, name: str) -> bool:
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ConfigError(f"{name} 必须是布尔值（true/false），当前值：{raw!r}")
+
+
+def _parse_int(raw: str, name: str) -> int:
+    try:
+        return int(raw.strip())
+    except ValueError as exc:
+        raise ConfigError(f"{name} 必须是整数，当前值：{raw!r}") from exc
+
+
+def validate_secret(value: str | None, name: str, min_length: int) -> None:
+    """拒绝空值、占位符和过短口令/会话密钥。"""
+    if value is None or not value.strip():
+        raise ConfigError(f"{name} 不能为空，请通过环境变量显式注入")
+    cleaned = value.strip()
+    lowered = cleaned.lower()
+    if lowered in _FORBIDDEN_PLACEHOLDERS or (
+        cleaned.startswith("<") and cleaned.endswith(">")
+    ):
+        raise ConfigError(f"{name} 不能使用占位符或弱默认词")
+    if len(cleaned) < min_length:
+        raise ConfigError(f"{name} 长度不能少于 {min_length} 位")
+
+
+def validate_bind_port(port: int) -> int:
+    """校验监听端口合法性，并拒绝落入 10000-19999 自动扫描端口段。"""
+    if not (1 <= port <= 65535):
+        raise ConfigError(f"LAN_HUB_PORT 必须在 1..65535 之间，当前值：{port}")
+    if RESERVED_SCAN_PORT_START <= port <= RESERVED_SCAN_PORT_END:
+        raise ConfigError(
+            f"LAN_HUB_PORT={port} 落入保留扫描段 "
+            f"{RESERVED_SCAN_PORT_START}-{RESERVED_SCAN_PORT_END}，请改用 8443 等独立端口"
+        )
+    return port
+
+
+def validate_loopback_url(url: str, name: str = "LAN_HUB_UPSNAP_URL") -> str:
+    """强制上游本地控制接口（如 UpSnap）仅允许绑定回环地址。"""
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ConfigError(f"{name} 必须是合法的 http/https URL，当前值：{url!r}")
+    host = parsed.hostname.strip().lower()
+    if host != "localhost":
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError as exc:
+            raise ConfigError(f"{name} 仅允许回环地址，当前主机：{host!r}") from exc
+        if not addr.is_loopback:
+            raise ConfigError(f"{name} 仅允许回环地址，当前地址：{host!r}")
+    return url.strip().rstrip("/")
+
+
+def validate_wake_path_template(
+    template: str,
+    name: str = "LAN_HUB_UPSNAP_WAKE_PATH_TEMPLATE",
+) -> str:
+    """校验 UpSnap 唤醒路径模板：必须是站内相对路径且包含 {upsnap_id} 占位符。"""
+    cleaned = template.strip()
+    if not cleaned.startswith("/") or cleaned.startswith("//"):
+        raise ConfigError(f"{name} 必须是以单个 / 开头的相对路径，当前值：{template!r}")
+    if "{upsnap_id}" not in cleaned:
+        raise ConfigError(f"{name} 必须包含 {{upsnap_id}} 占位符，当前值：{template!r}")
+    return cleaned
+
+
+def validate_ipv4_address(value: str, name: str) -> str:
+    """校验 IPv4 地址格式（如 WOL 广播地址）。"""
+    cleaned = value.strip()
+    try:
+        ipaddress.IPv4Address(cleaned)
+    except ValueError as exc:
+        raise ConfigError(f"{name} 必须是合法的 IPv4 地址，当前值：{value!r}") from exc
+    return cleaned
+
+
+@dataclass(frozen=True, slots=True)
+class HubConfig:
+    """lan-hub 运行配置（不包含任何硬编码凭据）。"""
+
+    host: str = DEFAULT_BIND_HOST
+    port: int = DEFAULT_BIND_PORT
+    tls_enabled: bool = True
+    tls_cert_path: Path | None = None
+    tls_key_path: Path | None = None
+    inventory_path: Path = DEFAULT_INVENTORY_PATH
+    devices_path: Path = DEFAULT_DEVICES_PATH
+    dnsmasq_leases_path: Path = DEFAULT_DNSMASQ_LEASES_PATH
+    upsnap_url: str = DEFAULT_UPSNAP_URL
+    upsnap_wake_path_template: str = DEFAULT_UPSNAP_WAKE_PATH_TEMPLATE
+    wol_broadcast_ip: str = DEFAULT_WOL_BROADCAST_IP
+    tailscale_expected_version: str = DEFAULT_TAILSCALE_EXPECTED_VERSION
+    session_ttl_sec: int = DEFAULT_SESSION_TTL_SEC
+    metrics_retention_sec: int = DEFAULT_METRICS_RETENTION_SEC
+    metrics_interval_sec: int = DEFAULT_METRICS_INTERVAL_SEC
+    admin_password: str | None = None
+    session_secret: str | None = None
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> HubConfig:
+        """从环境变量构造配置对象（调用方须再执行 validate() 校验安全边界）。"""
+        env = os.environ if environ is None else environ
+        cert_raw = env.get("LAN_HUB_TLS_CERT", "").strip()
+        key_raw = env.get("LAN_HUB_TLS_KEY", "").strip()
+        return cls(
+            host=env.get("LAN_HUB_HOST", DEFAULT_BIND_HOST).strip() or DEFAULT_BIND_HOST,
+            port=_parse_int(env.get("LAN_HUB_PORT", str(DEFAULT_BIND_PORT)), "LAN_HUB_PORT"),
+            tls_enabled=_parse_bool(env.get("LAN_HUB_TLS_ENABLED", "true"), "LAN_HUB_TLS_ENABLED"),
+            tls_cert_path=Path(cert_raw) if cert_raw else None,
+            tls_key_path=Path(key_raw) if key_raw else None,
+            inventory_path=Path(
+                env.get("LAN_HUB_INVENTORY_PATH", str(DEFAULT_INVENTORY_PATH)).strip()
+            ),
+            devices_path=Path(
+                env.get("LAN_HUB_DEVICES_PATH", str(DEFAULT_DEVICES_PATH)).strip()
+            ),
+            dnsmasq_leases_path=Path(
+                env.get("LAN_HUB_DNSMASQ_LEASES_PATH", str(DEFAULT_DNSMASQ_LEASES_PATH)).strip()
+            ),
+            upsnap_url=env.get("LAN_HUB_UPSNAP_URL", DEFAULT_UPSNAP_URL).strip(),
+            upsnap_wake_path_template=(
+                env.get(
+                    "LAN_HUB_UPSNAP_WAKE_PATH_TEMPLATE",
+                    DEFAULT_UPSNAP_WAKE_PATH_TEMPLATE,
+                ).strip()
+            ),
+            wol_broadcast_ip=(
+                env.get("LAN_HUB_WOL_BROADCAST_IP", DEFAULT_WOL_BROADCAST_IP).strip()
+            ),
+            tailscale_expected_version=(
+                env.get(
+                    "LAN_HUB_TAILSCALE_EXPECTED_VERSION",
+                    DEFAULT_TAILSCALE_EXPECTED_VERSION,
+                ).strip()
+            ),
+            session_ttl_sec=_parse_int(
+                env.get("LAN_HUB_SESSION_TTL_SEC", str(DEFAULT_SESSION_TTL_SEC)),
+                "LAN_HUB_SESSION_TTL_SEC",
+            ),
+            metrics_retention_sec=_parse_int(
+                env.get("LAN_HUB_METRICS_RETENTION_SEC", str(DEFAULT_METRICS_RETENTION_SEC)),
+                "LAN_HUB_METRICS_RETENTION_SEC",
+            ),
+            metrics_interval_sec=_parse_int(
+                env.get("LAN_HUB_METRICS_INTERVAL_SEC", str(DEFAULT_METRICS_INTERVAL_SEC)),
+                "LAN_HUB_METRICS_INTERVAL_SEC",
+            ),
+            admin_password=env.get("LAN_HUB_ADMIN_PASSWORD"),
+            session_secret=env.get("LAN_HUB_SESSION_SECRET"),
+        )
+
+    def validate(self, *, require_secrets: bool = True) -> None:
+        """校验端口、回环上游、TLS 与凭据安全边界。"""
+        validate_bind_port(self.port)
+        validate_loopback_url(self.upsnap_url)
+        validate_wake_path_template(self.upsnap_wake_path_template)
+        validate_ipv4_address(self.wol_broadcast_ip, "LAN_HUB_WOL_BROADCAST_IP")
+        if self.session_ttl_sec <= 0:
+            raise ConfigError("LAN_HUB_SESSION_TTL_SEC 必须大于 0")
+        if self.metrics_interval_sec <= 0:
+            raise ConfigError("LAN_HUB_METRICS_INTERVAL_SEC 必须大于 0")
+        if self.metrics_retention_sec < self.metrics_interval_sec:
+            raise ConfigError(
+                "LAN_HUB_METRICS_RETENTION_SEC 不能小于 LAN_HUB_METRICS_INTERVAL_SEC"
+            )
+        if self.tls_enabled and (self.tls_cert_path is None or self.tls_key_path is None):
+            raise ConfigError(
+                "启用 TLS 时必须同时配置 LAN_HUB_TLS_CERT 与 LAN_HUB_TLS_KEY"
+            )
+        if require_secrets:
+            validate_secret(
+                self.admin_password,
+                "LAN_HUB_ADMIN_PASSWORD",
+                MIN_ADMIN_PASSWORD_LEN,
+            )
+            validate_secret(
+                self.session_secret,
+                "LAN_HUB_SESSION_SECRET",
+                MIN_SESSION_SECRET_LEN,
+            )

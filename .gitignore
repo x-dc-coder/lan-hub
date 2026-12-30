@@ -1,0 +1,49 @@
+# Python 虚拟环境与构建产物
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# 测试与静态检查缓存
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# 敏感配置与本地密钥/证书
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+secrets.*
+devices.local.yaml
+*.local.yaml
+*.local.yml
+*.local.json
+
+# 运行期数据与临时输出（lan-hub 默认纯内存运行，禁止提交本地数据文件）
+*.sqlite
+*.sqlite3
+*.db
+*.log
+tmp/
+skills-output/
+
+# 代码索引与编辑器/系统杂项
+.codegraph/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

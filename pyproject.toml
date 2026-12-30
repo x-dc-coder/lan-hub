@@ -1,0 +1,26 @@
+[project]
+name = "lan-hub"
+version = "0.1.0"
+description = "LAN local control hub deployed on dc-pi:8443 (decoupled from cloud monitor-panel)"
+authors = [
+    { name = "x-dc-coder", email = "x.dc0521@gmail.com" }
+]
+requires-python = ">=3.11"
+# 运行期坚持纯标准库优先原则，零重型框架依赖
+dependencies = []
+
+[project.scripts]
+lan-hub = "lan_hub:main"
+
+[build-system]
+requires = ["uv_build>=0.11.28,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
