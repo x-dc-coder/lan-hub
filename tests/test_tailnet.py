@@ -247,3 +247,64 @@ def test_ping_tailnet_peer_success_and_errors() -> None:
 
     with pytest.raises(ValueError):
         ping_tailnet_peer("-evil", runner=fake_runner)
+
+
+def test_tailnet_client_ttl_cache_swr_and_default_uncached() -> None:
+    import threading
+    import time
+
+    calls = [0]
+    lock = threading.Lock()
+    second_started = threading.Event()
+    release_second = threading.Event()
+    now = [100.0]
+
+    def runner(cmd: list[str], timeout: float) -> tuple[int, str, str]:
+        with lock:
+            calls[0] += 1
+            idx = calls[0]
+        if idx >= 2 and second_started.is_set() is False and release_second.is_set() is False:
+            second_started.set()
+            release_second.wait(timeout=2.0)
+        version = "1.106.6" if idx == 1 else "1.106.7"
+        return 0, _sample_tailscale_json(version), ""
+
+    # 默认 cache_ttl_sec=0.0 不缓存
+    uncached = TailnetClient(runner=lambda c, t: (0, _sample_tailscale_json("1.106.6"), ""))
+    uncached_calls = [0]
+
+    def counting_runner(cmd: list[str], timeout: float) -> tuple[int, str, str]:
+        uncached_calls[0] += 1
+        return 0, _sample_tailscale_json("1.106.6"), ""
+
+    uncached = TailnetClient(runner=counting_runner)
+    uncached.get_status()
+    uncached.get_status()
+    assert uncached_calls[0] == 2
+
+    # 启用 cache_ttl_sec=5.0：命中缓存 + SWR 后台刷新
+    cached = TailnetClient(runner=runner, cache_ttl_sec=5.0, clock=lambda: now[0])
+    s1 = cached.get_status()
+    assert s1["actual_version"] == "1.106.6"
+    assert calls[0] == 1
+
+    now[0] = 102.0
+    s2 = cached.get_status()
+    assert s2["actual_version"] == "1.106.6"
+    assert calls[0] == 1
+
+    now[0] = 106.0
+    s3 = cached.get_status()
+    assert s3["actual_version"] == "1.106.6"
+    assert second_started.wait(timeout=2.0)
+    assert calls[0] == 2
+
+    release_second.set()
+    deadline = time.monotonic() + 2.0
+    ver = "1.106.6"
+    while time.monotonic() < deadline:
+        ver = cached.get_status()["actual_version"]
+        if ver == "1.106.7":
+            break
+        time.sleep(0.01)
+    assert ver == "1.106.7"

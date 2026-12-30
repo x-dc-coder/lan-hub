@@ -1148,7 +1148,7 @@
 
     .chart-svg {
       width: 100%;
-      height: 210px;
+      height: auto;
       display: block;
     }
 
@@ -1407,6 +1407,10 @@
       background-color: var(--bg-hover);
     }
 
+    .tn-col-act {
+      justify-self: end;
+    }
+
     .filter-pills {
       display: inline-flex;
       align-items: center;
@@ -1548,7 +1552,8 @@
 
     .toast-region {
       position: fixed;
-      top: 66px;
+      top: auto;
+      bottom: 20px;
       right: 20px;
       z-index: 90;
       display: flex;
@@ -1570,7 +1575,7 @@
       font-weight: 500;
       max-width: min(440px, calc(100vw - 28px));
       opacity: 0;
-      transform: translateY(-6px);
+      transform: translateY(6px);
       transition: opacity 0.18s ease, transform 0.18s ease;
     }
 
@@ -1689,6 +1694,9 @@
       .dev-card-metrics.has-gpu .metric-box:last-child {
         grid-column: 1 / -1;
       }
+      .toast-region {
+        bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+      }
     }
 
     @media (max-width: 720px) {
@@ -1771,9 +1779,6 @@
       .tn-col-ip {
         font-size: 12px;
         color: var(--text-secondary);
-      }
-      .tn-col-act {
-        justify-self: end;
       }
       .toast-region {
         right: 14px;
@@ -1957,6 +1962,9 @@
         procSortTouched: false,
         tailnetFilter: "all",
         loading: true,
+        devicesLoaded: false,
+        telemetryLoaded: false,
+        tailnetLoaded: false,
         refreshing: false,
         globalError: null,
         uiConfig: {
@@ -1969,7 +1977,8 @@
         nodes: [],
         detailCache: {},     // device_id -> snapshot with history
         detailLoading: false,
-        metricsRecent: [],   // points from /api/v1/metrics/recent
+        detailLoadingId: null,
+        metricsRecent: [],   // points from /api/v1/metrics/recent (lazy loaded for local detail only)
         tailnet: {
           available: false,
           error: null,
@@ -1995,6 +2004,12 @@
       let pollTimer = null;
       let pollIntervalMs = 0;
       let pollTick = 0;
+      let lastCompactChart = window.innerWidth <= 720;
+      let metricsRecentLoading = false;
+      const warningsBySource = {
+        devices: [],
+        telemetry: []
+      };
 
       /* ====================================================================
          Utilities
@@ -2151,12 +2166,22 @@
         return pad(date.getHours()) + ":" + pad(date.getMinutes());
       }
 
-      function fmtTsLabel(ts) {
+      function toEpochSec(ts) {
+        const num = Number(ts);
+        if (!Number.isFinite(num) || num <= 0) return null;
+        return num > 1e12 ? num / 1000 : num;
+      }
+
+      function fmtTsLabel(ts, spanSec) {
         const num = Number(ts);
         if (!Number.isFinite(num) || num <= 0) return "";
         const d = new Date(num > 1e12 ? num : num * 1000);
         const pad = (n) => String(n).padStart(2, "0");
-        return pad(d.getHours()) + ":" + pad(d.getMinutes());
+        const hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+        if (typeof spanSec === "number" && Number.isFinite(spanSec) && spanSec < 600) {
+          return hm + ":" + pad(d.getSeconds());
+        }
+        return hm;
       }
 
       function isMobileOrTablet() {
@@ -2293,7 +2318,8 @@
           const p = candidates[i];
           const ips = Array.isArray(p.tailscale_ips) ? p.tailscale_ips : [];
           if (d.tailnet_ip && ips.includes(d.tailnet_ip)) return p;
-          if (p.hostname && p.hostname.toLowerCase() === lowId) return p;
+          if (lowId && p.display_name && String(p.display_name).toLowerCase() === lowId) return p;
+          if (lowId && p.hostname && String(p.hostname).toLowerCase() === lowId) return p;
         }
         return null;
       }
@@ -2615,6 +2641,15 @@
       }
 
       function buildRealChartHtml(d, history, mode) {
+        const isWaitingDetail = state.detailLoading && !state.detailCache[d.device_id];
+        if (isWaitingDetail && history.length < 2) {
+          return `
+            <div class="empty-state">
+              <span style="color:var(--text-muted);">${ICONS.pulse}</span>
+              <div class="empty-title">正在加载趋势数据…</div>
+            </div>
+          `;
+        }
         if (d.status === "unconfigured" && history.length < 2) {
           return `
             <div class="empty-state">
@@ -2644,26 +2679,37 @@
           `;
         }
 
-        const W = 680, H = 204, padL = 38, padR = 12, padT = 14, padB = 26;
+        const compact = window.innerWidth <= 720;
+        const W = compact ? 340 : 680;
+        const H = compact ? 196 : 204;
+        const padL = compact ? 34 : 38;
+        const padR = compact ? 10 : 12;
+        const padT = 14;
+        const padB = 26;
+        const fontSize = compact ? 11 : 12;
         const plotW = W - padL - padR, plotH = H - padT - padB;
         const maxY = 100;
+
+        const firstSec = toEpochSec(history[0].ts);
+        const lastSec = toEpochSec(history[history.length - 1].ts);
+        const spanSec = (firstSec !== null && lastSec !== null) ? Math.abs(lastSec - firstSec) : Infinity;
 
         const gridLines = [0, 0.25, 0.5, 0.75, 1].map((t) => {
           const y = padT + plotH * (1 - t);
           return `
             <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>
-            <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-secondary)" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">${Math.round(maxY * t)}</text>
+            <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-secondary)" font-size="${fontSize}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">${Math.round(maxY * t)}</text>
           `;
         }).join("");
 
-        const tickCount = Math.min(5, history.length);
+        const tickCount = Math.min(compact ? 4 : 5, history.length);
         const xTicks = [];
         for (let i = 0; i < tickCount; i++) {
           const idx = Math.round((i * (history.length - 1)) / Math.max(1, tickCount - 1));
           const x = padL + (plotW * idx) / (history.length - 1);
-          const lbl = fmtTsLabel(history[idx].ts) || ("#" + (idx + 1));
+          const lbl = fmtTsLabel(history[idx].ts, spanSec) || ("#" + (idx + 1));
           const anchor = i === 0 ? "start" : (i === tickCount - 1 ? "end" : "middle");
-          xTicks.push(`<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">${esc(lbl)}</text>`);
+          xTicks.push(`<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="${fontSize}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">${esc(lbl)}</text>`);
         }
 
         const polylines = spec.series.map((s) => {
@@ -2709,7 +2755,7 @@
           </div>
         `;
 
-        return `${legendHtml}<svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(spec.title)}">${gridLines}${polylines}${xTicks.join("")}</svg>`;
+        return `${legendHtml}<svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(spec.title)}">${gridLines}${polylines}${xTicks.join("")}</svg>`;
       }
 
       /* ====================================================================
@@ -2887,7 +2933,7 @@
         }).join("") : `
           <div class="surface" style="grid-column:1 / -1;">
             <div class="empty-state">
-              <div class="empty-title">${state.loading ? "正在加载设备列表..." : "暂无核心设备数据"}</div>
+              <div class="empty-title">${(state.loading || (!state.devicesLoaded && !state.telemetryLoaded && !state.globalError)) ? "正在加载设备列表..." : "暂无核心设备数据"}</div>
             </div>
           </div>
         `;
@@ -2913,7 +2959,7 @@
                 `;
               }).join("")}</div>`
             : `<div class="empty-state" style="padding:22px;"><div class="empty-sub">当前无在线 Tailnet 节点</div></div>`)
-          : `<div class="empty-state" style="padding:22px;"><div class="empty-sub">${esc(state.tailnet.error || "Tailnet 状态暂不可用")}</div></div>`;
+          : `<div class="empty-state" style="padding:22px;"><div class="empty-sub">${esc((!state.tailnetLoaded && !state.globalError) ? "正在加载 Tailnet 状态…" : (state.tailnet.error || "Tailnet 状态暂不可用"))}</div></div>`;
 
         return `
           <div class="page-head">
@@ -3107,15 +3153,18 @@
           return b.rssMb - a.rssMb;
         });
 
-        const maxVal = Math.max(
-          0.1,
+        const rawMaxVal = Math.max(
+          0,
           ...sorted.map((p) => sortKey === "cpu" ? (p.cpu !== null ? p.cpu : 0) : p.rssMb)
         );
+        const hasPeak = rawMaxVal > 0;
+        const maxVal = hasPeak ? rawMaxVal : 1;
         const top3 = sorted.slice(0, 3);
 
         const spotlightHtml = top3.map((p, idx) => {
           const val = sortKey === "cpu" ? (p.cpu !== null ? p.cpu : 0) : p.rssMb;
-          const pctWidth = Math.max(6, Math.min(100, Math.round((val / maxVal) * 100)));
+          const isTop1 = hasPeak && idx === 0;
+          const pctWidth = val <= 0 ? 0 : Math.max(1, Math.min(100, Math.round((val / maxVal) * 100)));
           const primaryText = sortKey === "cpu"
             ? (p.cpu !== null ? (p.cpu.toFixed(1) + "%") : "—")
             : p.memText;
@@ -3123,7 +3172,7 @@
             ? p.memText
             : (p.cpu !== null ? ("CPU " + p.cpu.toFixed(1) + "%") : ("占 " + p.memPct.toFixed(1) + "%"));
           return `
-            <div class="proc-spot ${idx === 0 ? "is-top1" : ""}">
+            <div class="proc-spot ${isTop1 ? "is-top1" : ""}">
               <div class="proc-spot-head">
                 <span class="proc-rank mono">TOP ${idx + 1}</span>
                 <span class="badge mono">PID ${esc(p.pid)}</span>
@@ -3134,7 +3183,7 @@
                 <span style="color:var(--text-secondary);font-size:12px;">${esc(secondaryText)}</span>
               </div>
               <div class="bar-track">
-                <div class="bar-fill ${idx === 0 ? "is-accent" : ""}" style="width:${pctWidth}%"></div>
+                <div class="bar-fill ${isTop1 ? "is-accent" : ""}" style="width:${pctWidth}%"></div>
               </div>
             </div>
           `;
@@ -3142,7 +3191,8 @@
 
         const rowsHtml = sorted.map((p, idx) => {
           const val = sortKey === "cpu" ? (p.cpu !== null ? p.cpu : 0) : p.rssMb;
-          const barW = Math.max(4, Math.min(100, Math.round((val / maxVal) * 100)));
+          const isPeak = hasPeak && idx === 0;
+          const barW = val <= 0 ? 0 : Math.max(1, Math.min(100, Math.round((val / maxVal) * 100)));
           const primaryVal = sortKey === "cpu"
             ? (p.cpu !== null ? (p.cpu.toFixed(1) + "%") : "—")
             : p.memText;
@@ -3150,16 +3200,16 @@
             ? p.memText
             : (p.cpu !== null ? (p.cpu.toFixed(1) + "%") : (p.memPct.toFixed(1) + "%"));
           return `
-            <div class="proc-row ${idx === 0 ? "is-peak" : ""}">
-              <div class="proc-col-rank mono" style="font-weight:700;color:${idx === 0 ? "var(--accent-text)" : "var(--text-secondary)"};">#${idx + 1}</div>
+            <div class="proc-row ${isPeak ? "is-peak" : ""}">
+              <div class="proc-col-rank mono" style="font-weight:${isPeak ? 700 : 500};color:${isPeak ? "var(--accent-text)" : "var(--text-secondary)"};">#${idx + 1}</div>
               <div class="proc-col-name proc-name-cell mono">
                 <span class="proc-cmd" title="${esc(p.name)}">${esc(p.name)}</span>
                 <span style="font-size:12px;color:var(--text-muted);">${esc(p.pid)}</span>
               </div>
               <div class="proc-col-bar proc-bar-wrap">
-                <div class="bar-track"><div class="bar-fill ${idx === 0 ? "is-accent" : ""}" style="width:${barW}%"></div></div>
+                <div class="bar-track"><div class="bar-fill ${isPeak ? "is-accent" : ""}" style="width:${barW}%"></div></div>
               </div>
-              <div class="proc-col-primary proc-right mono" style="font-weight:${idx === 0 ? 700 : 600};color:${idx === 0 ? "var(--accent-text)" : "var(--text-primary)"};">${esc(primaryVal)}</div>
+              <div class="proc-col-primary proc-right mono" style="font-weight:${isPeak ? 700 : 600};color:${isPeak ? "var(--accent-text)" : "var(--text-primary)"};">${esc(primaryVal)}</div>
               <div class="proc-col-sub proc-right mono" style="color:var(--text-secondary);">${esc(subVal)}</div>
             </div>
           `;
@@ -3240,13 +3290,16 @@
           : "";
 
         const m = d.metrics || {};
+        const hasLoadAvg = [m.load_1m, m.load_5m, m.load_15m].some((x) => typeof x === "number" && Number.isFinite(x));
+        const isWindows = String(d.os_name || m.platform || "").toLowerCase().includes("win");
+        const loadLabel = (!hasLoadAvg && (isWindows || (typeof m.cpu_pct === "number" && Number.isFinite(m.cpu_pct)))) ? "CPU 负载" : "负载";
         const specs = [
           ["LAN IP", d.ip || "—"],
           ["Tailnet IP", d.tailnet_ip || "—"],
           ["MAC", d.mac || "—"],
           ["系统", d.os_name || "—"],
           ["硬件", d.hardware || "—"],
-          ["负载", fmtLoad(m)],
+          [loadLabel, fmtLoad(m)],
           ["运行时长", fmtUptime(m.uptime_sec)]
         ];
 
@@ -3291,7 +3344,7 @@
           <section class="detail-grid">
             <div class="surface">
               <div class="surface-head">
-                <span class="section-title">${esc(chartTitleMap[activeMode] || "资源趋势")}<span class="section-count mono">${history.length} 点</span></span>
+                <span class="section-title">${esc(chartTitleMap[activeMode] || "资源趋势")}<span class="section-count mono">${(state.detailLoading && !state.detailCache[d.device_id] && history.length === 0) ? "加载中…" : (history.length + " 点")}</span></span>
                 <div class="chart-controls">
                   ${modeSwitch}
                 </div>
@@ -3414,16 +3467,52 @@
         renderMain();
       }
 
+      function syncWarnings() {
+        state.warnings = Array.from(new Set([
+          ...warningsBySource.devices,
+          ...warningsBySource.telemetry
+        ]));
+      }
+
+      async function fetchMetricsRecentIfNeeded(deviceId, snap) {
+        if (!deviceId || metricsRecentLoading) return;
+        const base = getMergedDevices().find((x) => x.device_id === deviceId) || {};
+        const mode = (snap && (snap.mode || snap.telemetry_mode)) || base.telemetry_mode || base.mode || "";
+        const isLocal = mode === "local" || deviceId === "local";
+        const histLen = (snap && Array.isArray(snap.history)) ? snap.history.length : 0;
+        if (!isLocal || histLen >= 2) return;
+        metricsRecentLoading = true;
+        try {
+          const mr = await api("/api/v1/metrics/recent");
+          state.metricsRecent = Array.isArray(mr.points) ? mr.points : [];
+          if (state.view === "detail" && state.activeDeviceId === deviceId) {
+            renderMain();
+          }
+        } catch (_err) {
+          // ignore transient metrics recent error
+        } finally {
+          metricsRecentLoading = false;
+        }
+      }
+
       async function fetchNodeDetail(deviceId) {
         if (!deviceId) return;
         state.detailLoading = true;
+        state.detailLoadingId = deviceId;
+        if (state.view === "detail" && state.activeDeviceId === deviceId && !state.detailCache[deviceId]) {
+          renderMain();
+        }
         try {
           const snap = await api("/api/v1/nodes/" + encodeURIComponent(deviceId) + "/telemetry");
           state.detailCache[deviceId] = snap;
+          fetchMetricsRecentIfNeeded(deviceId, snap);
         } catch (_err) {
           // keep previous cache if transient error
         } finally {
-          state.detailLoading = false;
+          if (state.detailLoadingId === deviceId) {
+            state.detailLoading = false;
+            state.detailLoadingId = null;
+          }
           if (state.view === "detail" && state.activeDeviceId === deviceId) {
             renderMain();
           }
@@ -3436,68 +3525,95 @@
           state.refreshing = true;
           btn.classList.add("is-spinning");
         }
-        const results = await Promise.allSettled([
-          api("/api/v1/ui-config"),
-          api("/api/v1/devices"),
-          api("/api/v1/nodes/telemetry"),
-          api("/api/v1/tailnet/status"),
-          api("/api/v1/metrics/recent")
-        ]);
 
-        const warnings = [];
         let anyOk = false;
+        let detailFetched = false;
 
-        if (results[0].status === "fulfilled") {
-          anyOk = true;
-          const cfg = results[0].value;
-          state.uiConfig = Object.assign({}, state.uiConfig, cfg);
-          startPolling();
+        function ensureActiveDeviceAndDetail() {
+          if (!state.activeDeviceId) {
+            const merged = getMergedDevices();
+            if (merged.length > 0) state.activeDeviceId = merged[0].device_id;
+          }
+          if (state.view === "detail" && state.activeDeviceId && !detailFetched) {
+            detailFetched = true;
+            fetchNodeDetail(state.activeDeviceId);
+          }
         }
-
-        if (results[1].status === "fulfilled") {
-          anyOk = true;
-          const devData = results[1].value;
-          state.devicesMeta = Array.isArray(devData.devices) ? devData.devices : [];
-          if (Array.isArray(devData.warnings)) warnings.push(...devData.warnings);
-        }
-
-        if (results[2].status === "fulfilled") {
-          anyOk = true;
-          const telData = results[2].value;
-          state.nodes = Array.isArray(telData.nodes) ? telData.nodes : [];
-          if (Array.isArray(telData.warnings)) warnings.push(...telData.warnings);
-        } else {
-          warnings.push("遥测数据读取失败：" + results[2].reason.message);
-        }
-
-        if (results[3].status === "fulfilled") {
-          anyOk = true;
-          state.tailnet = results[3].value;
-        } else {
-          state.tailnet = { available: false, error: results[3].reason.message, peers: [], self: null };
-        }
-
-        if (results[4].status === "fulfilled") {
-          anyOk = true;
-          const mr = results[4].value;
-          state.metricsRecent = Array.isArray(mr.points) ? mr.points : [];
-        }
-
-        state.warnings = Array.from(new Set(warnings));
-        state.globalError = anyOk ? null : "无法连接到 lan-hub 后端服务";
-        state.loading = false;
-        state.lastUpdated = new Date();
-
-        if (!state.activeDeviceId) {
-          const merged = getMergedDevices();
-          if (merged.length > 0) state.activeDeviceId = merged[0].device_id;
-        }
-
-        renderAll();
 
         if (state.view === "detail" && state.activeDeviceId) {
+          detailFetched = true;
           fetchNodeDetail(state.activeDeviceId);
         }
+
+        function onPartialSuccess() {
+          anyOk = true;
+          state.globalError = null;
+          state.loading = false;
+          state.lastUpdated = new Date();
+          syncWarnings();
+          ensureActiveDeviceAndDetail();
+          renderAll();
+        }
+
+        const pUi = api("/api/v1/ui-config").then(
+          (cfg) => {
+            state.uiConfig = Object.assign({}, state.uiConfig, cfg);
+            startPolling();
+            onPartialSuccess();
+          },
+          () => {}
+        );
+
+        const pDevices = api("/api/v1/devices").then(
+          (devData) => {
+            state.devicesLoaded = true;
+            state.devicesMeta = Array.isArray(devData.devices) ? devData.devices : [];
+            warningsBySource.devices = Array.isArray(devData.warnings) ? devData.warnings : [];
+            onPartialSuccess();
+          },
+          () => {
+            state.devicesLoaded = true;
+          }
+        );
+
+        const pTelemetry = api("/api/v1/nodes/telemetry").then(
+          (telData) => {
+            state.telemetryLoaded = true;
+            state.nodes = Array.isArray(telData.nodes) ? telData.nodes : [];
+            warningsBySource.telemetry = Array.isArray(telData.warnings) ? telData.warnings : [];
+            onPartialSuccess();
+          },
+          (err) => {
+            state.telemetryLoaded = true;
+            warningsBySource.telemetry = ["遥测数据读取失败：" + err.message];
+            syncWarnings();
+            renderMain();
+          }
+        );
+
+        const pTailnet = api("/api/v1/tailnet/status").then(
+          (tnData) => {
+            state.tailnetLoaded = true;
+            state.tailnet = tnData;
+            onPartialSuccess();
+          },
+          (err) => {
+            state.tailnetLoaded = true;
+            state.tailnet = { available: false, error: err.message, peers: [], self: null };
+            renderAll();
+          }
+        );
+
+        await Promise.allSettled([pUi, pDevices, pTelemetry, pTailnet]);
+
+        state.loading = false;
+        syncWarnings();
+        if (!anyOk) {
+          state.globalError = "无法连接到 lan-hub 后端服务";
+        }
+        state.lastUpdated = new Date();
+        ensureActiveDeviceAndDetail();
+        renderAll();
 
         if (isManual) {
           state.refreshing = false;
@@ -3514,7 +3630,10 @@
         pollTick += 1;
         try {
           const telData = await api("/api/v1/nodes/telemetry");
+          state.telemetryLoaded = true;
           state.nodes = Array.isArray(telData.nodes) ? telData.nodes : [];
+          warningsBySource.telemetry = Array.isArray(telData.warnings) ? telData.warnings : [];
+          syncWarnings();
           state.lastUpdated = new Date();
           state.globalError = null;
         } catch (_err) {
@@ -3523,17 +3642,17 @@
         if (pollTick % 3 === 0) {
           const extras = await Promise.allSettled([
             api("/api/v1/devices"),
-            api("/api/v1/tailnet/status"),
-            api("/api/v1/metrics/recent")
+            api("/api/v1/tailnet/status")
           ]);
           if (extras[0].status === "fulfilled") {
+            state.devicesLoaded = true;
             state.devicesMeta = Array.isArray(extras[0].value.devices) ? extras[0].value.devices : [];
+            warningsBySource.devices = Array.isArray(extras[0].value.warnings) ? extras[0].value.warnings : [];
+            syncWarnings();
           }
           if (extras[1].status === "fulfilled") {
+            state.tailnetLoaded = true;
             state.tailnet = extras[1].value;
-          }
-          if (extras[2].status === "fulfilled") {
-            state.metricsRecent = Array.isArray(extras[2].value.points) ? extras[2].value.points : [];
           }
         }
         if (state.view === "detail" && state.activeDeviceId) {
@@ -3784,6 +3903,8 @@
           state.activeDeviceId = nextId;
           state.view = "detail";
           state.procSortTouched = false;
+          state.detailLoading = true;
+          state.detailLoadingId = nextId;
           closeDrawer();
           window.scrollTo({ top: 0, behavior: "instant" });
           renderAll();
@@ -3803,6 +3924,8 @@
             state.activeDeviceId = nextId;
             state.view = "detail";
             state.procSortTouched = false;
+            state.detailLoading = true;
+            state.detailLoadingId = nextId;
             window.scrollTo({ top: 0, behavior: "instant" });
             renderAll();
             fetchNodeDetail(nextId);
@@ -3815,6 +3938,13 @@
           state.drawerOpen = false;
         }
         syncShellState();
+        const compactNow = window.innerWidth <= 720;
+        if (compactNow !== lastCompactChart) {
+          lastCompactChart = compactNow;
+          if (state.view === "detail") {
+            renderMain();
+          }
+        }
       });
 
       document.getElementById("refreshBtn").addEventListener("click", () => {

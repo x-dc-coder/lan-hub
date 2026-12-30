@@ -65,8 +65,9 @@ _LINUX_PROBE_SCRIPT = (
     "temp=None\n"
     "try: temp=round(float(open('/sys/class/thermal/thermal_zone0/temp').read().strip())/1000.0,1)\n"
     "except Exception: pass\n"
-    "items=[]\n"
+    "me=os.getpid();items=[]\n"
     "for pid,tk2 in p2.items():\n"
+    " if pid==me: continue\n"
     " try:\n"
     "  st={}\n"
     "  for ln in open('/proc/'+str(pid)+'/status'):\n"
@@ -82,7 +83,7 @@ _LINUX_PROBE_SCRIPT = (
     "  items.append({'pid':pid,'name':name,'state':state,'rss_mb':round(rss_kb/1024.0,1),'threads':thr,'cpu_pct':pcpu,'mem_pct':pmem})\n"
     " except Exception: pass\n"
     "top_cpu=sorted(items,key=lambda x:(-x['cpu_pct'],-x['rss_mb'],x['pid']))[:8]\n"
-    "top_mem=sorted(items,key=lambda x:(-x['rss_mb'],-x['cpu_pct'],x['pid']))[:12]\n"
+    "top_mem=sorted(items,key=lambda x:(-x['rss_mb'],-x['cpu_pct'],x['pid']))[:15]\n"
     "seen=set();procs=[]\n"
     "for it in top_cpu+top_mem:\n"
     " if it['pid'] in seen: continue\n"
@@ -110,29 +111,29 @@ _WINDOWS_PROBE_SCRIPT = (
     "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
     "$cs=@(Get-CimInstance Win32_Processor);"
     "$nc=($cs|Measure NumberOfLogicalProcessors -Sum).Sum;if(!$nc){$nc=[Environment]::ProcessorCount};"
-    "$cp=($cs|Measure -Property LoadPercentage -Average).Average;if($null -ne $cp){$cp=[math]::Round([double]$cp,1)};"
-    "$mx=($cs|Measure -Property MaxClockSpeed -Maximum).Maximum;"
+    "$cp=($cs|Measure LoadPercentage -Average).Average;if($null -ne $cp){$cp=[math]::Round([double]$cp,1)};"
+    "$mx=($cs|Measure MaxClockSpeed -Maximum).Maximum;"
     "$cd=if($mx -gt 0){\"{0} 核 · {1} GHz\" -f [int]$nc,[math]::Round($mx/1000,2)}else{\"{0} 核\" -f [int]$nc};"
     "$os=Get-CimInstance Win32_OperatingSystem;"
     "$mt=$ma=$mu=$mp=$up=$null;"
     "if($os){$mt=[math]::Round($os.TotalVisibleMemorySize/1024,1);$ma=[math]::Round($os.FreePhysicalMemory/1024,1);"
-    "$mu=[math]::Round([math]::Max(0,$mt-$ma),1);if($mt -gt 0){$mp=[math]::Round($mu/$mt*100,1)};"
+    "$mu=[math]::Round([math]::Max(0.0,[double]($mt-$ma)),1);if($mt -gt 0){$mp=[math]::Round($mu/$mt*100,1)};"
     "if($os.LastBootUpTime){$up=[math]::Round(((Get-Date)-$os.LastBootUpTime).TotalSeconds,1)}};"
     "$p1=@{};foreach($p in Get-Process){$p1[$p.Id]=[double]($p.CPU)};"
-    "Start-Sleep -Milliseconds 350;"
-    "$tb=$mt*1048576;$dn=0.35*[double]$nc;$it=@();"
+    "Start-Sleep -Milliseconds 450;"
+    "$tb=$mt*1mb;$dn=0.45*[double]$nc;$it=@();"
     "foreach($p in Get-Process){$c2=[double]($p.CPU);$c1=if($p1.ContainsKey($p.Id)){$p1[$p.Id]}else{$c2};"
-    "$pc=if($dn -gt 0){[math]::Round([math]::Min(100,[math]::Max(0,$c2-$c1)/$dn*100),1)}else{0.0};"
-    "$rb=[double]$p.WorkingSet64;$rm=[math]::Round($rb/1048576,1);"
-    "$pm=if($tb -gt 0){[math]::Round($rb/$tb*100,1)}else{0.0};"
+    "$pc=if($dn -gt 0){[math]::Round([math]::Min(100.0,[double]([math]::Max(0.0,[double]($c2-$c1))/$dn*100.0)),1)}else{0.0};"
+    "$rb=[double]$p.WorkingSet64;$rm=[math]::Round($rb/1mb,1);"
+    "$pm=if($tb -gt 0){[math]::Round($rb/$tb*100.0,1)}else{0.0};"
     "$it+=[pscustomobject]@{pid=$p.Id;name=$p.ProcessName;state='R';rss_mb=$rm;threads=if($p.Threads){$p.Threads.Count}else{0};cpu_pct=$pc;mem_pct=$pm}};"
-    "if($null -eq $cp){$cp=[math]::Round([math]::Min(100,($it|Measure -Property cpu_pct -Sum).Sum),1)};"
-    "$sn=@{};$pr=@();foreach($x in @($it|Sort cpu_pct,rss_mb -Desc|Select -First 8)+@($it|Sort rss_mb,cpu_pct -Desc|Select -First 12)){"
+    "if($null -eq $cp){$cp=[math]::Round([math]::Min(100.0,[double](($it|Measure cpu_pct -Sum).Sum)),1)};"
+    "$sn=@{};$pr=@();foreach($x in @($it|Sort cpu_pct,rss_mb -Desc|Select -First 8)+@($it|Sort rss_mb,cpu_pct -Desc|Select -First 15)){"
     "if($x -and !$sn[$x.pid]){$sn[$x.pid]=1;$pr+=$x;if($pr.Count -ge 15){break}}};"
     "$g=$null;$rg=& nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit --format=csv,noheader,nounits 2>$null;"
     "if($LASTEXITCODE -eq 0 -and $rg){$ln=(($rg|Select -First 1)-split ',');if($ln.Count -ge 7){"
     "$pf={param($s)$v=0.0;if([double]::TryParse($s.Trim(),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v)){[math]::Round($v,1)}else{$null}};"
-    "$vu=& $pf $ln[2];$vt=& $pf $ln[3];$vp=if($null -ne $vu -and $vt -gt 0){[math]::Round([math]::Min(100,$vu/$vt*100),1)}else{$null};"
+    "$vu=& $pf $ln[2];$vt=& $pf $ln[3];$vp=if($null -ne $vu -and $vt -gt 0){[math]::Round([math]::Min(100.0,[double]($vu/$vt*100.0)),1)}else{$null};"
     "$g=[ordered]@{model=$ln[0].Trim();util_pct=& $pf $ln[1];vram_used_mb=$vu;vram_total_mb=$vt;vram_pct=$vp;temp_c=& $pf $ln[4];power_w=& $pf $ln[5];power_max_w=& $pf $ln[6]}}};"
     "[ordered]@{cpu_pct=$cp;cpu_cores=[int]$nc;cpu_detail=$cd;mem_total_mb=$mt;mem_used_mb=$mu;mem_available_mb=$ma;mem_used_pct=$mp;uptime_sec=$up;gpu=$g;processes=$pr}|ConvertTo-Json -Compress -Depth 4"
 )
@@ -478,8 +479,31 @@ def _normalize_processes_list(payload: dict[str, Any], limit: int) -> list[dict[
                 "mem_pct": _to_float_or_none(item.get("mem_pct")),
             }
         )
+    max_items = max(1, int(limit))
+    if len(out) > max_items:
+        cpu_quota = min(8, max_items)
+        indexed = list(enumerate(out))
+        top_cpu = sorted(
+            indexed,
+            key=lambda pair: (
+                -(pair[1]["cpu_pct"] if pair[1]["cpu_pct"] is not None else -1.0),
+                -pair[1]["rss_mb"],
+                pair[1]["pid"],
+            ),
+        )[:cpu_quota]
+        top_mem = sorted(indexed, key=lambda pair: (-pair[1]["rss_mb"], pair[1]["pid"]))
+        seen_idx: set[int] = set()
+        selected: list[dict[str, Any]] = []
+        for idx, proc in (*top_cpu, *top_mem):
+            if idx in seen_idx:
+                continue
+            seen_idx.add(idx)
+            selected.append(proc)
+            if len(selected) >= max_items:
+                break
+        out = selected
     out.sort(key=lambda p: (-p["rss_mb"], p["pid"]))
-    return out[: max(1, limit)]
+    return out[:max_items]
 
 
 def _build_ssh_setup_hint(device: DeviceRecord) -> str | None:
@@ -529,6 +553,7 @@ class TelemetryCollector:
         self._clock = clock
         self._cache_lock = threading.Lock()
         self._cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._inflight: dict[str, threading.Event] = {}
         self._history_lock = threading.Lock()
         self._history: dict[str, RingBuffer[dict[str, Any]]] = {}
 
@@ -752,43 +777,152 @@ class TelemetryCollector:
         base["status"] = "unconfigured"
         return base, []
 
-    def collect_device(self, device: DeviceRecord) -> dict[str, Any]:
-        """采集单个设备快照（支持短 TTL 纯内存缓存，成功时记录历史采样）。"""
-        now = self._clock()
-        if self._cache_ttl_sec > 0:
+    def _refresh_and_store(
+        self,
+        device: DeviceRecord,
+        event: threading.Event,
+    ) -> dict[str, Any]:
+        """执行无缓存采集、写入历史与完成时刻缓存，并唤醒所有 singleflight 等待方。"""
+        try:
+            result, remote_history = self._collect_uncached(device)
+            if result.get("status") == "ok":
+                if remote_history:
+                    self._seed_remote_history_if_sparse(device.device_id, remote_history)
+                self._record_history(device.device_id, result)
+            if self._cache_ttl_sec > 0:
+                finished_at = self._clock()
+                with self._cache_lock:
+                    self._cache[device.device_id] = (finished_at, result)
+            return dict(result)
+        finally:
             with self._cache_lock:
-                cached = self._cache.get(device.device_id)
-                if cached is not None and (now - cached[0]) < self._cache_ttl_sec:
-                    return dict(cached[1])
-        result, remote_history = self._collect_uncached(device)
-        if result.get("status") == "ok":
-            if remote_history:
-                self._seed_remote_history_if_sparse(device.device_id, remote_history)
-            self._record_history(device.device_id, result)
-        if self._cache_ttl_sec > 0:
-            with self._cache_lock:
-                self._cache[device.device_id] = (now, result)
-        return dict(result)
+                if self._inflight.get(device.device_id) is event:
+                    self._inflight.pop(device.device_id, None)
+            event.set()
 
-    def collect_all(self, devices: list[DeviceRecord]) -> list[dict[str, Any]]:
+    def collect_device(
+        self,
+        device: DeviceRecord,
+        *,
+        force_refresh: bool = False,
+        allow_stale: bool = True,
+    ) -> dict[str, Any]:
+        """采集单个设备快照（支持 SWR 过期即返+后台异步刷新与 singleflight 去重）。"""
+        if self._cache_ttl_sec <= 0:
+            result, remote_history = self._collect_uncached(device)
+            if result.get("status") == "ok":
+                if remote_history:
+                    self._seed_remote_history_if_sparse(device.device_id, remote_history)
+                self._record_history(device.device_id, result)
+            return dict(result)
+
+        device_id = device.device_id
+        now = self._clock()
+        wait_event: threading.Event | None = None
+        own_event: threading.Event | None = None
+        stale_snapshot: dict[str, Any] | None = None
+        bg_event: threading.Event | None = None
+
+        with self._cache_lock:
+            cached = self._cache.get(device_id)
+            if cached is not None and not force_refresh and (now - cached[0]) < self._cache_ttl_sec:
+                return dict(cached[1])
+            if cached is not None and allow_stale and not force_refresh:
+                stale_snapshot = dict(cached[1])
+                if device_id not in self._inflight:
+                    bg_event = threading.Event()
+                    self._inflight[device_id] = bg_event
+            else:
+                existing = self._inflight.get(device_id)
+                if existing is not None:
+                    wait_event = existing
+                else:
+                    own_event = threading.Event()
+                    self._inflight[device_id] = own_event
+
+        if stale_snapshot is not None:
+            if bg_event is not None:
+                thread = threading.Thread(
+                    target=self._refresh_and_store,
+                    args=(device, bg_event),
+                    name=f"lan-hub-tel-{device_id}",
+                    daemon=True,
+                )
+                thread.start()
+            return stale_snapshot
+
+        if wait_event is not None:
+            wait_event.wait(timeout=max(1.0, self._timeout_sec + 2.0))
+            with self._cache_lock:
+                updated = self._cache.get(device_id)
+                if updated is not None:
+                    return dict(updated[1])
+            # 等待超时且无缓存时兜底同步执行一次，避免返回空结果
+            result, remote_history = self._collect_uncached(device)
+            if result.get("status") == "ok":
+                if remote_history:
+                    self._seed_remote_history_if_sparse(device_id, remote_history)
+                self._record_history(device_id, result)
+            finished_at = self._clock()
+            with self._cache_lock:
+                self._cache[device_id] = (finished_at, result)
+            return dict(result)
+
+        assert own_event is not None
+        return self._refresh_and_store(device, own_event)
+
+    def collect_all(
+        self,
+        devices: list[DeviceRecord],
+        *,
+        force_refresh: bool = False,
+        allow_stale: bool = True,
+    ) -> list[dict[str, Any]]:
         """并发聚合全部受管主机快照，保持返回列表与目标顺序一致。"""
         has_local = any(dev.telemetry_mode == "local" for dev in devices)
         targets = devices if has_local else [self._local_virtual_device(), *devices]
         if len(targets) <= 1:
-            return [self.collect_device(dev) for dev in targets]
+            return [
+                self.collect_device(dev, force_refresh=force_refresh, allow_stale=allow_stale)
+                for dev in targets
+            ]
         max_workers = min(4, len(targets))
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            return list(executor.map(self.collect_device, targets))
+            return list(
+                executor.map(
+                    lambda dev: self.collect_device(
+                        dev,
+                        force_refresh=force_refresh,
+                        allow_stale=allow_stale,
+                    ),
+                    targets,
+                )
+            )
 
-    def collect_by_id(self, device_id: str, devices: list[DeviceRecord]) -> dict[str, Any] | None:
+    def collect_by_id(
+        self,
+        device_id: str,
+        devices: list[DeviceRecord],
+        *,
+        force_refresh: bool = False,
+        allow_stale: bool = True,
+    ) -> dict[str, Any] | None:
         """按 device_id 采集单个主机快照并附带内存历史缓冲；支持虚拟 ID 'local'。"""
         for dev in devices:
             if dev.device_id == device_id:
-                snap = self.collect_device(dev)
+                snap = self.collect_device(
+                    dev,
+                    force_refresh=force_refresh,
+                    allow_stale=allow_stale,
+                )
                 snap["history"] = self._get_history(dev.device_id)
                 return snap
         if device_id == "local":
-            snap = self.collect_device(self._local_virtual_device())
+            snap = self.collect_device(
+                self._local_virtual_device(),
+                force_refresh=force_refresh,
+                allow_stale=allow_stale,
+            )
             snap["history"] = self._get_history("local")
             return snap
         return None

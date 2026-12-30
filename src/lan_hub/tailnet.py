@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import copy
 import ipaddress
 import json
 import re
 import subprocess
+import threading
+import time
 from typing import Any
 
 from lan_hub.config import DEFAULT_PING_TIMEOUT_SEC, DEFAULT_TAILSCALE_EXPECTED_VERSION
@@ -321,11 +324,18 @@ class TailnetClient:
         expected_version: str = DEFAULT_TAILSCALE_EXPECTED_VERSION,
         timeout_sec: float = 3.0,
         ping_timeout_sec: float = DEFAULT_PING_TIMEOUT_SEC,
+        cache_ttl_sec: float = 0.0,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         self._runner = _default_runner if runner is None else runner
         self._expected_version = expected_version.strip()
         self._timeout_sec = float(timeout_sec)
         self._ping_timeout_sec = float(ping_timeout_sec)
+        self._cache_ttl_sec = max(0.0, float(cache_ttl_sec))
+        self._clock = clock
+        self._cache_lock = threading.Lock()
+        self._cache: tuple[float, dict[str, Any]] | None = None
+        self._inflight: threading.Event | None = None
 
     def _unavailable(self, error: str) -> dict[str, Any]:
         return {
@@ -355,7 +365,7 @@ class TailnetClient:
             runner=self._runner,
         )
 
-    def get_status(self) -> dict[str, Any]:
+    def _fetch_status(self) -> dict[str, Any]:
         try:
             code, stdout, stderr = self._runner(
                 ["tailscale", "status", "--json"],
@@ -422,3 +432,71 @@ class TailnetClient:
         scrubbed = scrub_sensitive_fields(result)
         assert_no_sensitive_keys(scrubbed)
         return scrubbed
+
+    def _refresh_and_store(self, event: threading.Event) -> dict[str, Any]:
+        try:
+            result = self._fetch_status()
+            if self._cache_ttl_sec > 0:
+                finished_at = self._clock()
+                with self._cache_lock:
+                    self._cache = (finished_at, result)
+            return copy.deepcopy(result)
+        finally:
+            with self._cache_lock:
+                if self._inflight is event:
+                    self._inflight = None
+            event.set()
+
+    def get_status(
+        self,
+        *,
+        force_refresh: bool = False,
+        allow_stale: bool = True,
+    ) -> dict[str, Any]:
+        if self._cache_ttl_sec <= 0:
+            return self._fetch_status()
+
+        now = self._clock()
+        stale_snapshot: dict[str, Any] | None = None
+        bg_event: threading.Event | None = None
+        wait_event: threading.Event | None = None
+        own_event: threading.Event | None = None
+
+        with self._cache_lock:
+            cached = self._cache
+            if cached is not None and not force_refresh and (now - cached[0]) < self._cache_ttl_sec:
+                return copy.deepcopy(cached[1])
+            if cached is not None and allow_stale and not force_refresh:
+                stale_snapshot = copy.deepcopy(cached[1])
+                if self._inflight is None:
+                    bg_event = threading.Event()
+                    self._inflight = bg_event
+            elif self._inflight is not None:
+                wait_event = self._inflight
+            else:
+                own_event = threading.Event()
+                self._inflight = own_event
+
+        if stale_snapshot is not None:
+            if bg_event is not None:
+                threading.Thread(
+                    target=self._refresh_and_store,
+                    args=(bg_event,),
+                    name="lan-hub-tailnet-refresh",
+                    daemon=True,
+                ).start()
+            return stale_snapshot
+
+        if wait_event is not None:
+            wait_event.wait(timeout=max(1.0, self._timeout_sec + 2.0))
+            with self._cache_lock:
+                if self._cache is not None:
+                    return copy.deepcopy(self._cache[1])
+            result = self._fetch_status()
+            finished_at = self._clock()
+            with self._cache_lock:
+                self._cache = (finished_at, result)
+            return copy.deepcopy(result)
+
+        assert own_event is not None
+        return self._refresh_and_store(own_event)

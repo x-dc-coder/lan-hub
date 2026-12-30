@@ -219,3 +219,88 @@ def test_format_sse_event() -> None:
 
     sanitized = format_sse_event("bad\nevent", {"x": 1})
     assert "event: badevent\n" in sanitized
+
+
+def test_host_process_collector_preserves_high_cpu_and_filters_child_ssh(tmp_path: Path) -> None:
+    import os
+    from lan_hub.metrics import HostProcessCollector
+
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    (proc / "meminfo").write_text(
+        "MemTotal: 1048576 kB\nMemAvailable: 524288 kB\n", encoding="utf-8"
+    )
+    (proc / "stat").write_text("cpu  100 0 0 300 0 0 0 0\n", encoding="utf-8")
+
+    # 18 个高内存低 CPU 进程
+    for i in range(18):
+        pid = 1000 + i
+        pdir = proc / str(pid)
+        pdir.mkdir()
+        (pdir / "status").write_text(
+            f"Name:\tmem-{i}\nPPid:\t1\nState:\tS (sleeping)\nVmRSS:\t  {(100 + i) * 1024} kB\nThreads:\t2\n",
+            encoding="utf-8",
+        )
+        (pdir / "stat").write_text(
+            f"{pid} (mem-{i}) S 1 1 1 0 -1 0 0 0 0 0 10 0 0 0 20 0 2 0 0 0 0\n",
+            encoding="utf-8",
+        )
+
+    # 1 个低内存高 CPU 独立进程（应被保留）
+    hot_dir = proc / "2000"
+    hot_dir.mkdir()
+    (hot_dir / "status").write_text(
+        "Name:\thot-proc\nPPid:\t1\nState:\tR (running)\nVmRSS:\t  1024 kB\nThreads:\t1\n",
+        encoding="utf-8",
+    )
+    (hot_dir / "stat").write_text(
+        "2000 (hot-proc) R 1 1 1 0 -1 0 0 0 0 0 10 0 0 0 20 0 1 0 0 0 0\n",
+        encoding="utf-8",
+    )
+
+    # 1 个由当前进程派生的 ssh 子进程（应被过滤）
+    my_pid = os.getpid()
+    ssh_child_dir = proc / "3000"
+    ssh_child_dir.mkdir()
+    (ssh_child_dir / "status").write_text(
+        f"Name:\tssh\nPPid:\t{my_pid}\nState:\tR (running)\nVmRSS:\t  512000 kB\nThreads:\t1\n",
+        encoding="utf-8",
+    )
+    (ssh_child_dir / "stat").write_text(
+        f"3000 (ssh) R {my_pid} 1 1 0 -1 0 0 0 0 0 50 0 0 0 20 0 1 0 0 0 0\n",
+        encoding="utf-8",
+    )
+
+    # 1 个独立 ssh 进程（ppid=1，不应被过滤）
+    ssh_ind_dir = proc / "3001"
+    ssh_ind_dir.mkdir()
+    (ssh_ind_dir / "status").write_text(
+        "Name:\tssh\nPPid:\t1\nState:\tS (sleeping)\nVmRSS:\t  300000 kB\nThreads:\t1\n",
+        encoding="utf-8",
+    )
+    (ssh_ind_dir / "stat").write_text(
+        "3001 (ssh) S 1 1 1 0 -1 0 0 0 0 0 10 0 0 0 20 0 1 0 0 0 0\n",
+        encoding="utf-8",
+    )
+
+    collector = HostProcessCollector(proc_root=proc)
+    collector(15)
+
+    # 第二次采样：hot-proc 增加 40 ticks，总 CPU 增加 100 ticks => 40.0%
+    (proc / "stat").write_text("cpu  160 0 0 340 0 0 0 0\n", encoding="utf-8")
+    (hot_dir / "stat").write_text(
+        "2000 (hot-proc) R 1 1 1 0 -1 0 0 0 0 0 50 0 0 0 20 0 1 0 0 0 0\n",
+        encoding="utf-8",
+    )
+    second = collector(15)
+    pids = [p["pid"] for p in second]
+    assert len(second) == 15
+    assert 3000 not in pids
+    assert 3001 in pids
+    assert 2000 in pids
+    hot = next(p for p in second if p["pid"] == 2000)
+    assert hot["cpu_pct"] == 40.0
+
+    # 旧接口 include_usage=False 行为不变（按纯 rss_mb 截取，包含 pid 3000）
+    legacy = collect_top_processes(proc_root=proc, limit=3, include_usage=False)
+    assert legacy[0]["pid"] == 3000

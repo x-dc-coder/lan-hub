@@ -346,3 +346,99 @@ def test_lan_only_core_endpoints_and_sse(
     assert "text/event-stream" in sse_headers.get("Content-Type", "")
     assert "event: snapshot" in sse_body
     assert "data: " in sse_body
+
+
+def test_favicon_no_content_and_tcp_nodelay_and_wbufsize(
+    hub_env: tuple[LanHubService, int, _ListHandler, list[str]],
+) -> None:
+    from lan_hub.server import LanHubHandler
+
+    _, port, _, _ = hub_env
+    status, _, body = _request(port, "GET", "/favicon.ico")
+    assert status == 204
+    assert body == ""
+    assert LanHubHandler.wbufsize == -1
+
+    # 验证 setup() 会对 socket 设置 TCP_NODELAY=1
+    recorded_opts: list[tuple[int, int, int]] = []
+
+    class FakeConn:
+        def setsockopt(self, level: int, optname: int, value: int) -> None:
+            recorded_opts.append((level, optname, value))
+
+        def makefile(self, mode: str, bufsize: int) -> Any:
+            return None
+
+    handler = object.__new__(LanHubHandler)
+    handler.request = FakeConn()  # type: ignore[assignment]
+    handler.rbufsize = -1
+    handler.wbufsize = LanHubHandler.wbufsize
+    handler.timeout = None
+    handler.disable_nagle_algorithm = False
+    handler.setup()
+    assert (socket.IPPROTO_TCP, socket.TCP_NODELAY, 1) in recorded_opts
+
+
+def test_server_local_telemetry_reuses_metrics_buffer_without_double_sample(
+    tmp_path: Path,
+) -> None:
+    inv = tmp_path / "inventory.json"
+    inv.write_text('{"devices":[]}', encoding="utf-8")
+    dev_yaml = tmp_path / "devices.yaml"
+    dev_yaml.write_text(
+        """
+devices:
+  - device_id: dc-pi
+    name: Raspberry Pi
+    role: router
+    telemetry_mode: local
+""",
+        encoding="utf-8",
+    )
+    calls = [0]
+
+    def counting_metrics() -> dict[str, Any]:
+        calls[0] += 1
+        return {
+            "timestamp": 1_700_000_000.0 + calls[0],
+            "platform": "linux",
+            "degraded": False,
+            "cpu_pct": 12.5,
+            "mem_used_pct": 30.0,
+        }
+
+    cfg = HubConfig(
+        host="127.0.0.1",
+        port=_pick_free_port(),
+        inventory_path=inv,
+        devices_path=dev_yaml,
+        dnsmasq_leases_path=tmp_path / "missing.leases",
+        metrics_interval_sec=10,
+    )
+    service = LanHubService(
+        cfg,
+        metrics_collector=counting_metrics,
+        start_sampler=False,
+    )
+    assert service.state.telemetry_collector._cache_ttl_sec == 25.0
+    assert service.state.tailnet_client._cache_ttl_sec == 5.0
+
+    # 冷 buffer 时采集会回落调用一次 record_sample() 并写入 buffer
+    service.start()
+    port = int(service.server_address[1])
+    try:
+        st, _, body = _request(port, "GET", "/api/v1/nodes/dc-pi/telemetry")
+        assert st == 200
+        assert json.loads(body)["metrics"]["cpu_pct"] == 12.5
+        assert calls[0] == 1
+        assert len(service.state.metrics_buffer) == 1
+
+        # 再执行 sample_once()（计数=2）后，强制刷新 telemetry 仍必须复用 metrics_buffer.latest()
+        service.sample_once()
+        assert calls[0] == 2
+        records, _, _ = service.state.load_devices()
+        snaps = service.state.telemetry_collector.collect_all(records, force_refresh=True)
+        assert snaps[0]["status"] == "ok"
+        assert calls[0] == 2
+    finally:
+        service.stop()

@@ -10,6 +10,7 @@ import json
 import logging
 from pathlib import Path
 import signal
+import socket
 import ssl
 import threading
 import time
@@ -80,6 +81,8 @@ class LanHubState:
             TailnetClient(
                 expected_version=config.tailscale_expected_version,
                 ping_timeout_sec=config.ping_timeout_sec,
+                cache_ttl_sec=5.0,
+                clock=clock,
             )
             if tailnet_client is None
             else tailnet_client
@@ -89,11 +92,13 @@ class LanHubState:
             if metrics_collector is None
             else metrics_collector
         )
+        telemetry_cache_ttl = max(20.0, float(config.metrics_interval_sec) * 2.5)
         self.telemetry_collector = (
             TelemetryCollector(
-                host_metrics_collector=self.metrics_collector,
+                host_metrics_collector=self._latest_or_record_metrics,
                 process_top_n=config.process_top_n,
                 timeout_sec=config.telemetry_timeout_sec,
+                cache_ttl_sec=telemetry_cache_ttl,
                 clock=clock,
             )
             if telemetry_collector is None
@@ -127,6 +132,13 @@ class LanHubState:
             if record.device_id == device_id:
                 return record
         return None
+
+    def _latest_or_record_metrics(self) -> dict[str, Any]:
+        """优先复用 metrics_buffer 最新采样，避免与 _sampler_loop 双采 /proc/stat 导致 CPU% 锯齿。"""
+        latest = self.metrics_buffer.latest()
+        if latest is not None:
+            return dict(latest)
+        return self.record_sample()
 
     def record_sample(self) -> dict[str, Any]:
         sample = self.metrics_collector()
@@ -176,6 +188,14 @@ class LanHubHandler(BaseHTTPRequestHandler):
 
     server: LanHubHTTPServer
     protocol_version = "HTTP/1.1"
+    wbufsize = -1
+
+    def setup(self) -> None:
+        super().setup()
+        try:
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except (OSError, ValueError):
+            pass
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         # SD 卡零写放大约束：禁用常规 HTTP 访问日志
@@ -212,6 +232,7 @@ class LanHubHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if body:
             self.wfile.write(body)
+        self.wfile.flush()
 
     def _send_json(
         self,
@@ -257,6 +278,14 @@ class LanHubHandler(BaseHTTPRequestHandler):
                 state.index_html,
                 "text/html; charset=utf-8",
             )
+            return
+
+        if path == "/favicon.ico":
+            self.send_response(HTTPStatus.NO_CONTENT)
+            for k, v in self._security_headers():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.flush()
             return
 
         if path == "/healthz":
@@ -593,9 +622,38 @@ class LanHubService:
             try:
                 if not self.state.stop_event.is_set():
                     records, _, _ = self.state.load_devices()
-                    self.state.telemetry_collector.collect_all(records)
+                    collect_all_fn = self.state.telemetry_collector.collect_all
+                    try:
+                        params = inspect.signature(collect_all_fn).parameters.values()
+                        supports_force = any(
+                            p.kind == inspect.Parameter.VAR_KEYWORD or p.name == "force_refresh"
+                            for p in params
+                        )
+                    except (TypeError, ValueError):
+                        supports_force = False
+                    if supports_force:
+                        collect_all_fn(records, force_refresh=True)
+                    else:
+                        collect_all_fn(records)
             except Exception as exc:  # noqa: BLE001
                 self.state.logger.error(f"telemetry_sampler_error: {exc}")
+            try:
+                if not self.state.stop_event.is_set():
+                    get_status_fn = self.state.tailnet_client.get_status
+                    try:
+                        ts_params = inspect.signature(get_status_fn).parameters.values()
+                        ts_supports_force = any(
+                            p.kind == inspect.Parameter.VAR_KEYWORD or p.name == "force_refresh"
+                            for p in ts_params
+                        )
+                    except (TypeError, ValueError):
+                        ts_supports_force = False
+                    if ts_supports_force:
+                        get_status_fn(force_refresh=True)
+                    else:
+                        get_status_fn()
+            except Exception as exc:  # noqa: BLE001
+                self.state.logger.error(f"tailnet_sampler_error: {exc}")
             self.state.stop_event.wait(timeout=interval)
 
     def start(self) -> None:

@@ -348,11 +348,15 @@ def _collect_processes_snapshot(
 
     curr_ticks_map: dict[int, int] = {}
     processes: list[dict[str, Any]] = []
+    self_pid = os.getpid()
     for entry in entries:
         if not entry.name.isdigit():
             continue
         pid = int(entry.name)
         status = _read_proc_status(entry)
+        if include_usage and _parse_int_leading(status.get("PPid"), default=-1) == self_pid:
+            # 过滤 lan-hub 自身派生的短命子进程（如探针 ssh / tailscale），避免噪音干扰
+            continue
         name = status.get("Name") or _read_proc_comm(entry)
         stat_state, proc_ticks = _read_proc_stat_info(entry)
         state_raw = status.get("State", "")
@@ -391,6 +395,24 @@ def _collect_processes_snapshot(
                         cpu_pct = round(min(100.0, (delta / total_cpu_delta) * 100.0), 1)
             item["cpu_pct"] = cpu_pct
         processes.append(item)
+
+    if include_usage and len(processes) > max_items:
+        cpu_quota = min(8, max_items)
+        top_cpu = sorted(
+            processes,
+            key=lambda item: (-(item.get("cpu_pct") or 0.0), -item["rss_mb"], item["pid"]),
+        )[:cpu_quota]
+        top_mem = sorted(processes, key=lambda item: (-item["rss_mb"], item["pid"]))
+        seen_pids: set[int] = set()
+        selected: list[dict[str, Any]] = []
+        for proc in (*top_cpu, *top_mem):
+            if proc["pid"] in seen_pids:
+                continue
+            seen_pids.add(proc["pid"])
+            selected.append(proc)
+            if len(selected) >= max_items:
+                break
+        processes = selected
 
     processes.sort(key=lambda item: (-item["rss_mb"], item["pid"]))
     return processes[:max_items], curr_ticks_map
