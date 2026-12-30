@@ -1,845 +1,3818 @@
-<!doctype html>
-<html lang="zh-CN">
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>lan-hub · Tailscale 内网监控面板</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="lan-hub 纯内网局域网控制面板（免登录模式，后续按需对接 Casdoor）" />
+  <title>lan-hub</title>
   <style>
-    :root {
-      --bg: #0d1117;
-      --surface: #161b22;
-      --surface-2: #1c222b;
-      --border: #30363d;
-      --text: #e6edf3;
-      --muted: #8b949e;
-      --accent: #38bdf8;
-      --accent-soft: rgba(56, 189, 248, 0.14);
-      --ok: #3fb950;
-      --ok-soft: rgba(63, 185, 80, 0.14);
-      --warn: #d29922;
-      --warn-soft: rgba(210, 153, 34, 0.14);
-      --err: #f85149;
-      --err-soft: rgba(248, 81, 73, 0.14);
-      --radius: 10px;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.5;
-    }
-    .hidden { display: none !important; }
-    .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+    /* ======================================================================
+       Design Tokens: Swiss Monochrome · Dual Theme (Light / Dark)
+       Pure lan-hub Local Network Control Console (Desktop + Tablet + Mobile)
+       ====================================================================== */
+    :root,
+    html[data-theme="light"] {
+      --bg-canvas: #F6F7F9;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F1F3F5;
+      --bg-hover: #F5F6F8;
+      --border: #E5E7EB;
+      --border-strong: #CBD2D9;
 
-    button, select {
+      --text-primary: #111315;
+      --text-secondary: #5B626E;
+      --text-muted: #8C94A0;
+
+      --accent: #EA580C;
+      --accent-text: #C2410C;
+      --accent-bg: rgba(234, 88, 12, 0.08);
+      --accent-border: rgba(234, 88, 12, 0.28);
+      --accent-btn-bg: #C2410C;
+      --accent-btn-hover: #9A3412;
+      --accent-btn-border: #C2410C;
+      --accent-btn-text: #FFFFFF;
+
+      --gpu: #0F766E;
+      --gpu-text: #0F766E;
+      --gpu-bg: rgba(15, 118, 110, 0.08);
+      --gpu-border: rgba(15, 118, 110, 0.24);
+
+      --ok: #16A34A;
+      --ok-text: #15803D;
+      --ok-bg: rgba(22, 163, 74, 0.09);
+      --ok-border: rgba(22, 163, 74, 0.24);
+
+      --warn: #D97706;
+      --warn-text: #B45309;
+      --warn-bg: rgba(217, 119, 6, 0.09);
+      --warn-border: rgba(217, 119, 6, 0.26);
+
+      --danger: #DC2626;
+      --danger-text: #B91C1C;
+      --danger-bg: rgba(220, 38, 38, 0.08);
+      --danger-border: rgba(220, 38, 38, 0.28);
+      --danger-btn-bg: #DC2626;
+      --danger-btn-hover: #B91C1C;
+
+      --neutral-bg: #F3F4F6;
+      --neutral-border: #E5E7EB;
+      --neutral-text: #4B5563;
+
+      --bar-track: #E9ECEF;
+      --bar-neutral: #1F242B;
+      --chart-grid: #ECEEF2;
+      --chart-primary: #1F242B;
+      --surface-shadow: 0 1px 2px rgba(17, 19, 21, 0.03);
+
+      --toast-bg: #111315;
+      --toast-text: #F9FAFB;
+      --toast-border: #262930;
+      --overlay-bg: rgba(17, 19, 21, 0.42);
+    }
+
+    html[data-theme="dark"] {
+      /* Elevated Warm Charcoal + Translucent Hairlines */
+      --bg-canvas: #121316;
+      --bg-surface: #181A1F;
+      --bg-subtle: #14161A;
+      --bg-hover: #1E2128;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+
+      --text-primary: #E6E8EC;
+      --text-secondary: #959CA8;
+      --text-muted: #666E7C;
+
+      --accent: #E69A38;
+      --accent-text: #F2B55A;
+      --accent-bg: rgba(230, 154, 56, 0.11);
+      --accent-border: rgba(230, 154, 56, 0.28);
+      --accent-btn-bg: rgba(230, 154, 56, 0.18);
+      --accent-btn-hover: rgba(230, 154, 56, 0.28);
+      --accent-btn-border: rgba(230, 154, 56, 0.42);
+      --accent-btn-text: #FCD38D;
+
+      --gpu: #38B2AC;
+      --gpu-text: #68D3CE;
+      --gpu-bg: rgba(56, 178, 172, 0.10);
+      --gpu-border: rgba(56, 178, 172, 0.22);
+
+      --ok: #34B368;
+      --ok-text: #6EE7A0;
+      --ok-bg: rgba(52, 179, 104, 0.10);
+      --ok-border: rgba(52, 179, 104, 0.22);
+
+      --warn: #E69A38;
+      --warn-text: #F2B55A;
+      --warn-bg: rgba(230, 154, 56, 0.10);
+      --warn-border: rgba(230, 154, 56, 0.22);
+
+      --danger: #E05A5A;
+      --danger-text: #F38B8B;
+      --danger-bg: rgba(224, 90, 90, 0.10);
+      --danger-border: rgba(224, 90, 90, 0.26);
+      --danger-btn-bg: #C53D3D;
+      --danger-btn-hover: #DC4B4B;
+
+      --neutral-bg: rgba(255, 255, 255, 0.05);
+      --neutral-border: rgba(255, 255, 255, 0.09);
+      --neutral-text: #A5ACB8;
+
+      --bar-track: rgba(255, 255, 255, 0.07);
+      --bar-neutral: #A8B1C0;
+      --chart-grid: rgba(255, 255, 255, 0.06);
+      --chart-primary: #C8CFD9;
+      --surface-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 2px 10px rgba(0, 0, 0, 0.24);
+
+      --toast-bg: #20232A;
+      --toast-text: #E6E8EC;
+      --toast-border: rgba(255, 255, 255, 0.14);
+      --overlay-bg: rgba(8, 9, 12, 0.62);
+    }
+
+    /* ======================================================================
+       Base & Reset
+       ====================================================================== */
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      overflow-x: hidden;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    button {
+      background: none;
+      border: none;
+      padding: 0;
+      font: inherit;
+      color: inherit;
       cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    button:disabled {
+      cursor: not-allowed;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .icon {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .icon-sm {
+      width: 14px;
+      height: 14px;
+    }
+
+    /* ======================================================================
+       Shell: Adaptive Collapsible Rail (Desktop) + Slide-Over Drawer (<=1023px)
+       ====================================================================== */
+    .app-shell {
+      display: grid;
+      grid-template-rows: 54px minmax(0, 1fr);
+      min-height: 100vh;
+      width: 100%;
+    }
+
+    .topbar {
+      height: 54px;
+      background-color: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px;
+      position: sticky;
+      top: 0;
+      z-index: 45;
+      gap: 12px;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .brand-logo {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
       border: 1px solid var(--border);
-      background: var(--surface-2);
-      color: var(--text);
-      border-radius: 8px;
-      padding: 6px 12px;
-      font-size: 13px;
-      transition: border-color 0.15s, background 0.15s;
+      background-color: var(--bg-canvas);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-primary);
+      flex-shrink: 0;
     }
-    button:hover, select:hover { border-color: var(--accent); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    button.primary {
-      background: #0284c7;
-      border-color: #0284c7;
-      color: #fff;
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .brand-subnet {
+      font-size: 12px;
+      color: var(--text-secondary);
+      padding: 2px 7px;
+      border-radius: 4px;
+      background-color: var(--bg-subtle);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background-color: var(--bg-canvas);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .topbar-time {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .topbar-sep {
+      width: 1px;
+      height: 18px;
+      background-color: var(--border);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+      background-color: var(--text-muted);
+    }
+
+    .dot-ok { background-color: var(--ok); }
+    .dot-warn { background-color: var(--warn); }
+    .dot-err { background-color: var(--danger); }
+    .dot-off { background-color: var(--text-muted); }
+
+    .icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background-color: var(--bg-surface);
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+    }
+
+    .icon-btn:hover {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+      background-color: var(--bg-hover);
+    }
+
+    .icon-btn.is-active {
+      color: var(--accent-text);
+      border-color: var(--accent-border);
+      background-color: var(--accent-bg);
+    }
+
+    .icon-btn.is-spinning .icon {
+      animation: spin 0.55s linear infinite;
+    }
+
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    /* Segmented Controls */
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      background-color: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }
+
+    .seg-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .seg-btn.is-active {
+      background-color: var(--bg-surface);
+      color: var(--text-primary);
+      box-shadow: 0 0 0 1px var(--border);
+    }
+
+    .mobile-theme-btn {
+      display: none;
+    }
+
+    /* ======================================================================
+       Workspace & Adaptive Navigation Rail / Drawer
+       ====================================================================== */
+    .workspace {
+      display: grid;
+      grid-template-columns: 212px minmax(0, 1fr);
+      min-height: calc(100vh - 54px);
+      transition: grid-template-columns 0.18s ease;
+    }
+
+    .app-shell.is-rail-collapsed .workspace {
+      grid-template-columns: 62px minmax(0, 1fr);
+    }
+
+    .drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 54px 0 0 0;
+      background-color: var(--overlay-bg);
+      z-index: 55;
+    }
+
+    .rail {
+      background-color: var(--bg-surface);
+      border-right: 1px solid var(--border);
+      padding: 16px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      position: sticky;
+      top: 54px;
+      height: calc(100vh - 54px);
+      overflow-y: auto;
+      overflow-x: hidden;
+      z-index: 35;
+    }
+
+    .rail-drawer-head {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 6px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .rail-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      padding: 0 10px;
+      margin-bottom: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .rail-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .rail-item {
+      height: 38px;
+      padding: 0 10px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 14px;
+      color: var(--text-secondary);
+      position: relative;
+      white-space: nowrap;
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+
+    .rail-item:hover {
+      background-color: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .rail-item.is-active {
+      background-color: var(--accent-bg);
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .rail-item.is-active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 9px;
+      bottom: 9px;
+      width: 2px;
+      border-radius: 2px;
+      background-color: var(--accent);
+    }
+
+    .rail-item.is-active .icon {
+      color: var(--accent-text);
+    }
+
+    .rail-item.is-disabled {
+      opacity: 0.45;
+      pointer-events: none;
+    }
+
+    .rail-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .rail-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .rail-badge {
+      font-size: 12px;
+      line-height: 1;
+      padding: 3px 6px;
+      border-radius: 4px;
+      background-color: var(--bg-subtle);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .rail-role {
+      font-size: 12px;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+
+    .rail-divider {
+      border-top: 1px solid var(--border);
+      padding-top: 14px;
+    }
+
+    .rail-dev-short {
+      display: none;
+      font-size: 12px;
       font-weight: 600;
+      letter-spacing: -0.02em;
     }
-    button.primary:hover { background: #0369a1; }
-    button.compact { padding: 4px 10px; font-size: 12px; }
+
+    /* Desktop Collapsed Icon-Only Rail Mode */
+    @media (min-width: 1024px) {
+      .app-shell.is-rail-collapsed .rail {
+        padding: 16px 8px;
+        align-items: stretch;
+      }
+      .app-shell.is-rail-collapsed .rail-label,
+      .app-shell.is-rail-collapsed .rail-text,
+      .app-shell.is-rail-collapsed .rail-badge,
+      .app-shell.is-rail-collapsed .rail-role {
+        display: none;
+      }
+      .app-shell.is-rail-collapsed .rail-item {
+        justify-content: center;
+        padding: 0;
+      }
+      .app-shell.is-rail-collapsed .rail-left {
+        gap: 0;
+        justify-content: center;
+      }
+      .app-shell.is-rail-collapsed .rail-dev-dot {
+        display: none;
+      }
+      .app-shell.is-rail-collapsed .rail-dev-short {
+        display: inline;
+      }
+    }
+
+    /* Main Stage */
+    .main-outer {
+      min-width: 0;
+      width: 100%;
+      padding: 24px 28px 36px;
+    }
+
+    .main-inner {
+      width: 100%;
+      max-width: 1440px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      min-width: 0;
+    }
+
+    /* Page Head */
+    .page-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      min-height: 34px;
+    }
+
+    .page-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .crumb-btn {
+      color: var(--text-secondary);
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 8px 4px 4px;
+      border-radius: 6px;
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+
+    .crumb-btn:hover {
+      color: var(--text-primary);
+      background-color: var(--bg-subtle);
+    }
+
+    .crumb-sep {
+      color: var(--text-muted);
+      font-weight: 400;
+    }
+
+    .head-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    /* Notice banner */
+    .banner {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--warn-border);
+      background-color: var(--warn-bg);
+      color: var(--warn-text);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .banner.is-danger {
+      border-color: var(--danger-border);
+      background-color: var(--danger-bg);
+      color: var(--danger-text);
+    }
+
+    /* KPI Strip */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: var(--surface-shadow);
+    }
+
+    .kpi-cell {
+      padding: 16px 20px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .kpi-cell:last-child {
+      border-right: none;
+    }
+
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .kpi-value {
+      font-size: 26px;
+      font-weight: 600;
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+    }
+
+    .kpi-denom {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    /* ======================================================================
+       Overview: Prominent Device Cards (CPU + MEM + GPU)
+       ====================================================================== */
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .section-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .section-count {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .device-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .dev-card {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      cursor: pointer;
+      box-shadow: var(--surface-shadow);
+      transition: border-color 0.14s ease, background-color 0.14s ease;
+      min-width: 0;
+    }
+
+    .dev-card:hover {
+      border-color: var(--border-strong);
+      background-color: var(--bg-hover);
+    }
+
+    .dev-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .dev-card-id {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .dev-card-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .dev-card-name {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: var(--text-primary);
+    }
+
+    .dev-card-ips {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .dev-card-metrics {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px 16px;
+      padding: 12px 14px;
+      border-radius: 7px;
+      background-color: var(--bg-canvas);
+      border: 1px solid var(--border);
+    }
+
+    .dev-card-metrics.has-gpu {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .metric-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .metric-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .metric-name {
+      color: var(--text-secondary);
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .metric-val {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .metric-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .bar-track {
+      height: 5px;
+      width: 100%;
+      background-color: var(--bar-track);
+      border-radius: 3px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 3px;
+      background-color: var(--bar-neutral);
+      transition: width 0.25s ease;
+    }
+
+    .bar-fill.is-accent { background-color: var(--accent); }
+    .bar-fill.is-gpu { background-color: var(--gpu); }
+    .bar-fill.is-ok { background-color: var(--ok); }
+
+    .dev-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 2px;
+      flex-wrap: wrap;
+    }
+
+    .dev-card-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .dev-card-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+    }
+
+    /* ======================================================================
+       Shared Surfaces, Badges, Buttons & Tailnet Strip
+       ====================================================================== */
+    .surface {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: var(--surface-shadow);
+    }
+
+    .surface-head {
+      min-height: 46px;
+      padding: 8px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
 
     .badge {
       display: inline-flex;
       align-items: center;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-family: var(--mono);
-      border: 1px solid transparent;
+      gap: 5px;
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1;
+      border: 1px solid var(--neutral-border);
+      background-color: var(--neutral-bg);
+      color: var(--neutral-text);
       white-space: nowrap;
     }
-    .b-ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(63,185,80,0.3); }
-    .b-warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(210,153,34,0.3); }
-    .b-err { background: var(--err-soft); color: var(--err); border-color: rgba(248,81,73,0.3); }
-    .b-info { background: var(--accent-soft); color: var(--accent); border-color: rgba(56,189,248,0.3); }
-    .b-muted { background: #21262d; color: var(--muted); border-color: var(--border); }
 
-    .topbar {
-      display: flex;
-      flex-wrap: wrap;
+    .badge-ok {
+      background-color: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    .badge-warn {
+      background-color: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    .badge-danger {
+      background-color: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    .badge-gpu {
+      background-color: var(--gpu-bg);
+      border-color: var(--gpu-border);
+      color: var(--gpu-text);
+    }
+
+    .badge-role {
+      background-color: var(--bg-subtle);
+      border-color: var(--border);
+      color: var(--text-secondary);
+    }
+
+    .btn {
+      display: inline-flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding-bottom: 16px;
-      margin-bottom: 18px;
-      border-bottom: 1px solid var(--border);
-    }
-    .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .brand h1 { margin: 0; font-size: 20px; }
-    .actions-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 12px;
-      margin-bottom: 18px;
-    }
-    .card {
-      background: var(--surface);
+      justify-content: center;
+      gap: 5px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
       border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 16px;
+      background-color: var(--bg-surface);
+      color: var(--text-primary);
+      white-space: nowrap;
+      transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
     }
-    .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-    .kpi-val { font-size: 24px; font-weight: 700; font-family: var(--mono); }
-    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
 
-    .section-head {
+    .btn:hover:not(:disabled) {
+      border-color: var(--border-strong);
+      background-color: var(--bg-hover);
+    }
+
+    .btn:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+
+    .btn-sm {
+      height: 28px;
+      padding: 0 10px;
+    }
+
+    .btn-accent {
+      background-color: var(--accent-btn-bg);
+      border-color: var(--accent-btn-border);
+      color: var(--accent-btn-text);
+    }
+
+    .btn-accent:hover:not(:disabled) {
+      background-color: var(--accent-btn-hover);
+      border-color: var(--accent-btn-border);
+    }
+
+    .btn-danger-ghost {
+      color: var(--danger-text);
+      border-color: var(--danger-border);
+      background-color: var(--danger-bg);
+    }
+
+    .btn-danger-ghost:hover:not(:disabled) {
+      background-color: var(--danger-btn-bg);
+      border-color: var(--danger-btn-bg);
+      color: #FFFFFF;
+    }
+
+    .btn-danger {
+      background-color: var(--danger-btn-bg);
+      border-color: var(--danger-btn-bg);
+      color: #FFFFFF;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background-color: var(--danger-btn-hover);
+      border-color: var(--danger-btn-hover);
+    }
+
+    .btn-sent {
+      background-color: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    /* Tailnet Mini Strip */
+    .tailnet-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      padding: 14px 16px;
+    }
+
+    .tn-chip {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background-color: var(--bg-canvas);
+      padding: 10px 12px;
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      margin: 24px 0 12px;
+      gap: 8px;
+      min-width: 0;
     }
-    .section-head h2 { margin: 0; font-size: 16px; }
-    .notice {
-      padding: 10px 12px;
-      border-radius: 8px;
+
+    .tn-chip.is-clickable {
+      cursor: pointer;
+    }
+
+    .tn-chip.is-clickable:hover {
+      border-color: var(--border-strong);
+      background-color: var(--bg-hover);
+    }
+
+    .tn-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .tn-name {
       font-size: 13px;
-      margin-bottom: 14px;
-      border: 1px solid var(--border);
-      background: var(--surface-2);
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
-    .notice.err { background: var(--err-soft); border-color: rgba(248,81,73,0.4); color: #ffb4ae; }
-    .notice.ok { background: var(--ok-soft); border-color: rgba(63,185,80,0.4); color: #9be9a8; }
 
-    /* Monitor panel */
-    .monitor-summary {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    .tn-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* ======================================================================
+       Detail View: Hero + GPU Telemetry Strip + Chart/Specs + Top Procs
+       ====================================================================== */
+    .detail-hero {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      box-shadow: var(--surface-shadow);
+    }
+
+    .detail-id-group {
+      display: flex;
+      align-items: center;
       gap: 10px;
-      margin-bottom: 12px;
+      flex-wrap: wrap;
+      min-width: 0;
     }
-    .stat-box {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
-    }
-    .stat-box .lbl { font-size: 11px; color: var(--muted); }
-    .stat-box .val { font-size: 18px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
-    .charts-grid {
+
+    .gpu-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-      gap: 12px;
-      margin-bottom: 12px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
     }
-    .chart-title { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px; }
-    svg.spark {
+
+    .gpu-cell {
+      padding: 16px 18px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .gpu-cell:last-child {
+      border-right: none;
+    }
+
+    .gpu-val {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      white-space: nowrap;
+      flex-wrap: wrap;
+    }
+
+    .gpu-unit {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .detail-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+      gap: 16px;
+    }
+
+    .chart-body {
+      padding: 16px 18px 14px;
+    }
+
+    .chart-svg {
       width: 100%;
-      height: 110px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
+      height: 210px;
       display: block;
     }
 
-    /* Devices */
-    .devices-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-      gap: 12px;
-    }
-    .device-card { display: flex; flex-direction: column; gap: 10px; }
-    .device-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .device-name { font-size: 15px; font-weight: 600; }
-    .device-id { font-size: 12px; color: var(--muted); font-family: var(--mono); }
-    .kv {
-      display: grid;
-      grid-template-columns: 76px 1fr;
-      gap: 4px 8px;
+    .chart-legend {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
       font-size: 12px;
-      font-family: var(--mono);
+      color: var(--text-secondary);
     }
-    .kv .k { color: var(--muted); }
-    .tags { display: flex; flex-wrap: wrap; gap: 6px; }
-    .device-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
-    .device-msg { font-size: 12px; color: var(--muted); font-family: var(--mono); min-height: 18px; }
 
-    /* Tables */
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td {
-      text-align: left;
-      padding: 8px 10px;
-      border-bottom: 1px solid var(--border);
+    .legend-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       white-space: nowrap;
     }
-    th { color: var(--muted); font-weight: 600; font-size: 12px; }
-    td.mono { font-family: var(--mono); font-size: 12px; }
-    .muted { color: var(--muted); font-size: 12px; }
+
+    .legend-swatch {
+      width: 14px;
+      height: 2px;
+      border-radius: 1px;
+      display: inline-block;
+    }
+
+    .legend-swatch.is-dashed {
+      background: repeating-linear-gradient(90deg, var(--text-secondary) 0 4px, transparent 4px 7px);
+    }
+
+    .sys-res-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .sys-res-cell {
+      padding: 16px 18px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .sys-res-cell:last-child {
+      border-right: none;
+    }
+
+    .chart-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .kv-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .kv-row {
+      min-height: 40px;
+      padding: 8px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    .kv-row:last-child {
+      border-bottom: none;
+    }
+
+    .kv-key {
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .kv-val {
+      font-weight: 500;
+      color: var(--text-primary);
+      text-align: right;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Prominent Top Process Module */
+    .proc-spotlight-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      background-color: var(--bg-canvas);
+    }
+
+    .proc-spot {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .proc-spot.is-top1 {
+      border-color: var(--accent-border);
+      background-color: var(--accent-bg);
+    }
+
+    .proc-spot-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .proc-rank {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+
+    .proc-spot.is-top1 .proc-rank {
+      color: var(--accent-text);
+    }
+
+    .proc-spot-name {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .proc-spot-nums {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+    }
+
+    .proc-primary-metric {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .proc-spot.is-top1 .proc-primary-metric {
+      color: var(--accent-text);
+    }
+
+    .proc-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .proc-row {
+      display: grid;
+      grid-template-columns: 44px minmax(120px, 1.4fr) minmax(130px, 1.2fr) 96px 80px;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 18px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    .proc-row:last-child {
+      border-bottom: none;
+    }
+
+    .proc-row.is-head {
+      background-color: var(--bg-canvas);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 9px 18px;
+    }
+
+    .proc-row.is-peak {
+      background-color: var(--accent-bg);
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+
+    .proc-bar-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .proc-bar-wrap .bar-track {
+      flex: 1;
+      height: 5px;
+    }
+
+    .proc-name-cell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .proc-cmd {
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .proc-right {
+      text-align: right;
+    }
+
+    /* Tailnet Full List */
+    .tn-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .tn-row {
+      display: grid;
+      grid-template-columns: minmax(150px, 1.5fr) minmax(120px, 1fr) 100px 96px 88px;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      font-size: 14px;
+    }
+
+    .tn-row:last-child {
+      border-bottom: none;
+    }
+
+    .tn-row.is-head {
+      background-color: var(--bg-canvas);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 9px 18px;
+    }
+
+    .tn-row.is-clickable {
+      cursor: pointer;
+    }
+
+    .tn-row.is-clickable:hover {
+      background-color: var(--bg-hover);
+    }
+
+    .filter-pills {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background-color: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+
+    .pill.is-active {
+      background-color: var(--accent-bg);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
+    }
+
+    /* Empty State */
+    .empty-state {
+      padding: 36px 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      text-align: center;
+    }
+
+    .empty-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .empty-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      max-width: 540px;
+      word-break: break-word;
+    }
+
+    .code-copy-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      max-width: 100%;
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background-color: var(--bg-canvas);
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .code-copy-btn:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .code-copy-btn code {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Bottom Nav (<= 1023px) */
+    .bottom-nav {
+      display: none;
+    }
+
+    /* Modal & Toast */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background-color: var(--overlay-bg);
+      z-index: 80;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal-backdrop.is-open {
+      display: flex;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 380px;
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .modal-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .modal-target {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border-radius: 7px;
+      background-color: var(--bg-canvas);
+      border: 1px solid var(--border);
+    }
+
+    .modal-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .toast-region {
+      position: fixed;
+      top: 66px;
+      right: 20px;
+      z-index: 90;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .toast {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 14px;
+      border-radius: 6px;
+      background-color: var(--toast-bg);
+      color: var(--toast-text);
+      border: 1px solid var(--toast-border);
+      font-size: 12px;
+      font-weight: 500;
+      max-width: min(440px, calc(100vw - 28px));
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .toast-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background-color: var(--ok);
+    }
+
+    .toast-dot.is-danger {
+      background-color: var(--danger);
+    }
+
+    /* ======================================================================
+       Responsive Breakpoints: Tablet (<= 1023px) & Mobile (<= 720px)
+       ====================================================================== */
+    @media (max-width: 1220px) {
+      .tailnet-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .detail-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 1023px) {
+      .workspace,
+      .app-shell.is-rail-collapsed .workspace {
+        grid-template-columns: 1fr;
+      }
+      .rail {
+        position: fixed;
+        top: 54px;
+        left: 0;
+        bottom: 0;
+        width: 260px;
+        height: calc(100vh - 54px);
+        transform: translateX(-104%);
+        transition: transform 0.2s ease;
+        z-index: 60;
+        padding: 14px 12px 24px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+      }
+      .app-shell.is-drawer-open .rail {
+        transform: translateX(0);
+      }
+      .app-shell.is-drawer-open .drawer-backdrop {
+        display: block;
+      }
+      .rail-drawer-head {
+        display: flex;
+      }
+      .main-outer {
+        padding: 20px 20px calc(76px + env(safe-area-inset-bottom, 0px));
+      }
+      .bottom-nav {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: calc(58px + env(safe-area-inset-bottom, 0px));
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        background-color: var(--bg-surface);
+        border-top: 1px solid var(--border);
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        z-index: 50;
+      }
+      .bottom-item {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-secondary);
+      }
+      .bottom-item.is-active {
+        color: var(--accent-text);
+      }
+      .bottom-item.is-disabled {
+        opacity: 0.45;
+        pointer-events: none;
+      }
+      .gpu-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .gpu-cell:nth-child(2) {
+        border-right: none;
+      }
+      .gpu-cell:nth-child(1),
+      .gpu-cell:nth-child(2) {
+        border-bottom: 1px solid var(--border);
+      }
+      .sys-res-grid {
+        grid-template-columns: 1fr;
+      }
+      .sys-res-cell {
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .sys-res-cell:last-child {
+        border-bottom: none;
+      }
+      .dev-card-metrics.has-gpu {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .dev-card-metrics.has-gpu .metric-box:last-child {
+        grid-column: 1 / -1;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .topbar {
+        padding: 0 12px;
+      }
+      .brand-subnet,
+      .topbar-time,
+      .topbar-sep,
+      .theme-segmented {
+        display: none;
+      }
+      .mobile-theme-btn {
+        display: inline-flex;
+      }
+      .main-outer {
+        padding: 16px 14px calc(76px + env(safe-area-inset-bottom, 0px));
+      }
+      .main-inner {
+        gap: 16px;
+      }
+      .kpi-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .kpi-cell {
+        padding: 14px 16px;
+      }
+      .kpi-cell:nth-child(2) {
+        border-right: none;
+      }
+      .kpi-cell:nth-child(1),
+      .kpi-cell:nth-child(2) {
+        border-bottom: 1px solid var(--border);
+      }
+      .kpi-value {
+        font-size: 22px;
+      }
+      .device-grid {
+        grid-template-columns: 1fr;
+        gap: 12px;
+      }
+      .dev-card {
+        padding: 16px;
+        gap: 13px;
+      }
+      .tailnet-strip {
+        grid-template-columns: 1fr;
+        padding: 12px;
+      }
+      .proc-spotlight-grid {
+        grid-template-columns: 1fr;
+        padding: 12px;
+      }
+      .proc-row.is-head {
+        display: none;
+      }
+      .proc-row {
+        grid-template-columns: 32px minmax(0, 1fr) auto;
+        grid-template-areas:
+          "rank name primary"
+          "rank bar sub";
+        row-gap: 6px;
+        column-gap: 10px;
+        padding: 12px 14px;
+      }
+      .proc-col-rank { grid-area: rank; }
+      .proc-col-name { grid-area: name; }
+      .proc-col-bar { grid-area: bar; }
+      .proc-col-primary { grid-area: primary; text-align: right; }
+      .proc-col-sub { grid-area: sub; text-align: right; }
+
+      .tn-row.is-head {
+        display: none;
+      }
+      .tn-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px 12px;
+        padding: 12px 14px;
+      }
+      .tn-col-ip {
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+      .tn-col-act {
+        justify-self: end;
+      }
+      .toast-region {
+        right: 14px;
+        left: 14px;
+        align-items: center;
+      }
+    }
   </style>
 </head>
 <body>
-  <main id="appView" class="container">
+  <div class="app-shell" id="appShell">
     <header class="topbar">
-      <div class="brand">
-        <h1>lan-hub</h1>
-        <span id="versionBadge" class="badge b-info">v0.1.0</span>
-        <span class="badge b-ok">纯内网模式 · 后续对接 Casdoor</span>
-        <span id="protoBadge" class="badge b-muted">HTTP 内网直连</span>
-        <span id="sseBadge" class="badge b-muted">SSE 未连接</span>
+      <div class="topbar-left">
+        <button type="button" class="icon-btn" id="navToggleBtn" data-rail-toggle="1" aria-label="展开或收起导航" title="切换导航栏">
+          <svg class="icon" viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="16" rx="2"/>
+            <line x1="9" y1="4" x2="9" y2="20"/>
+          </svg>
+        </button>
+
+        <button type="button" class="brand" data-nav="overview" aria-label="返回总览">
+          <span class="brand-logo" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <line x1="12" y1="12" x2="5" y2="6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              <line x1="12" y1="12" x2="19" y2="6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              <line x1="12" y1="12" x2="5" y2="18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              <line x1="12" y1="12" x2="19" y2="18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              <circle cx="5" cy="6" r="2.2" fill="var(--bg-surface)" stroke="currentColor" stroke-width="1.6"/>
+              <circle cx="19" cy="6" r="2.2" fill="var(--bg-surface)" stroke="currentColor" stroke-width="1.6"/>
+              <circle cx="5" cy="18" r="2.2" fill="var(--bg-surface)" stroke="currentColor" stroke-width="1.6"/>
+              <circle cx="19" cy="18" r="2.2" fill="var(--bg-surface)" stroke="currentColor" stroke-width="1.6"/>
+              <circle cx="12" cy="12" r="3.4" fill="var(--accent)"/>
+            </svg>
+          </span>
+          <span class="brand-title mono">lan-hub</span>
+          <span class="brand-subnet mono" id="brandSubnet">—</span>
+        </button>
       </div>
-      <div class="actions-bar">
-        <button id="refreshBtn" type="button">刷新全部</button>
+
+      <div class="topbar-right">
+        <div class="status-chip mono" id="topStatusChip" title="在线核心设备">
+          <span class="dot dot-off" id="topStatusDot" aria-hidden="true"></span>
+          <span id="topStatusText">—/—</span>
+        </div>
+
+        <span class="topbar-time mono" id="topTime">--:--</span>
+
+        <button type="button" class="icon-btn" id="refreshBtn" aria-label="刷新" title="刷新全部数据">
+          <svg class="icon" viewBox="0 0 24 24">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+        </button>
+
+        <span class="topbar-sep" aria-hidden="true"></span>
+
+        <div class="segmented theme-segmented" role="group" aria-label="主题切换">
+          <button type="button" class="seg-btn" data-theme-btn="light">
+            <svg class="icon icon-sm" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="4" />
+              <line x1="12" y1="2.5" x2="12" y2="5" />
+              <line x1="12" y1="19" x2="12" y2="21.5" />
+              <line x1="2.5" y1="12" x2="5" y2="12" />
+              <line x1="19" y1="12" x2="21.5" y2="12" />
+              <line x1="5.3" y1="5.3" x2="7.1" y2="7.1" />
+              <line x1="16.9" y1="16.9" x2="18.7" y2="18.7" />
+              <line x1="18.7" y1="5.3" x2="16.9" y2="7.1" />
+              <line x1="7.1" y1="16.9" x2="5.3" y2="18.7" />
+            </svg>
+            <span>浅色</span>
+          </button>
+          <button type="button" class="seg-btn" data-theme-btn="dark">
+            <svg class="icon icon-sm" viewBox="0 0 24 24">
+              <path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z" />
+            </svg>
+            <span>深色</span>
+          </button>
+        </div>
+
+        <button type="button" class="icon-btn mobile-theme-btn" id="mobileThemeBtn" aria-label="切换深浅主题" title="切换深浅主题"></button>
       </div>
     </header>
 
-    <div id="toast" class="notice hidden"></div>
+    <div class="drawer-backdrop" id="drawerBackdrop" data-drawer-close="1"></div>
 
-    <section class="kpi-grid">
-      <div class="card">
-        <div class="kpi-label">受管 / 动态设备</div>
-        <div id="kpiDevices" class="kpi-val">-</div>
-        <div id="kpiLeaseState" class="kpi-sub">租约源状态：检测中</div>
-      </div>
-      <div class="card">
-        <div class="kpi-label">Tailnet 在线节点</div>
-        <div id="kpiTailnet" class="kpi-val">-</div>
-        <div id="kpiTailnetVer" class="kpi-sub">版本基线：-</div>
-      </div>
-      <div class="card">
-        <div class="kpi-label">本机内存使用率</div>
-        <div id="kpiMem" class="kpi-val">-</div>
-        <div id="kpiMemSub" class="kpi-sub">纯内存 Ring Buffer</div>
-      </div>
-      <div class="card">
-        <div class="kpi-label">本机 CPU / 负载 (1m)</div>
-        <div id="kpiCpuLoad" class="kpi-val">-</div>
-        <div id="kpiUptime" class="kpi-sub">运行时长：-</div>
-      </div>
-    </section>
-
-    <div class="section-head">
-      <h2>主机资源与进程监控</h2>
-      <div class="actions-bar">
-        <label for="hostSelect" class="muted">目标主机：</label>
-        <select id="hostSelect"></select>
-        <span id="hostStatusBadge" class="badge b-muted">-</span>
-        <span id="bufferMeta" class="badge b-muted">0 点</span>
+    <div class="workspace">
+      <aside class="rail" id="leftRail" aria-label="侧边导航"></aside>
+      <div class="main-outer">
+        <main class="main-inner" id="mainView"></main>
       </div>
     </div>
-    <section class="card" style="margin-bottom: 12px;">
-      <div class="monitor-summary">
-        <div class="stat-box">
-          <div class="lbl">CPU 使用率</div>
-          <div id="nodeCpu" class="val">-</div>
-        </div>
-        <div class="stat-box">
-          <div class="lbl">内存使用率</div>
-          <div id="nodeMem" class="val">-</div>
-        </div>
-        <div class="stat-box">
-          <div class="lbl">负载 (1m / 5m / 15m)</div>
-          <div id="nodeLoad" class="val">-</div>
-        </div>
-        <div class="stat-box">
-          <div class="lbl">磁盘占用 / 可用</div>
-          <div id="nodeDisk" class="val">-</div>
-        </div>
-      </div>
-      <div id="nodeError" class="notice err hidden"></div>
-      <div class="charts-grid">
-        <div>
-          <div class="chart-title">
-            <span>本机负载曲线 (load_1m · SSE)</span>
-            <span id="loadLatest" class="badge b-info">-</span>
-          </div>
-          <svg id="loadChart" class="spark" viewBox="0 0 400 100" preserveAspectRatio="none"></svg>
-        </div>
-        <div>
-          <div class="chart-title">
-            <span>本机内存曲线 (mem_used_pct · SSE)</span>
-            <span id="memLatest" class="badge b-ok">-</span>
-          </div>
-          <svg id="memChart" class="spark" viewBox="0 0 400 100" preserveAspectRatio="none"></svg>
-        </div>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>PID</th>
-              <th>进程名</th>
-              <th>状态</th>
-              <th>内存 RSS (MB)</th>
-              <th>线程</th>
-            </tr>
-          </thead>
-          <tbody id="procBody"></tbody>
-        </table>
-      </div>
-    </section>
 
-    <div class="section-head">
-      <h2>设备与远程唤醒（WOL）</h2>
-    </div>
-    <section id="devicesGrid" class="devices-grid"></section>
+    <nav class="bottom-nav" id="bottomNav" aria-label="底部导航"></nav>
+  </div>
 
-    <div class="section-head">
-      <h2>Tailnet 节点链路观测（双层脱敏）</h2>
+  <!-- Remote Shutdown Confirmation Modal -->
+  <div class="modal-backdrop" id="shutdownModal" role="dialog" aria-modal="true" aria-labelledby="shutdownModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span class="modal-title" id="shutdownModalTitle">确认远程关机</span>
+        <button type="button" class="icon-btn" data-modal-close="1" aria-label="关闭">
+          <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-target">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <span class="dot dot-ok" id="shutdownTargetDot" aria-hidden="true"></span>
+          <span class="mono" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" id="shutdownTargetName">—</span>
+        </div>
+        <span class="mono" style="font-size:12px;color:var(--text-secondary);flex-shrink:0;" id="shutdownTargetIp">—</span>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-modal-close="1">取消</button>
+        <button type="button" class="btn btn-danger" id="confirmShutdownBtn">确认关机</button>
+      </div>
     </div>
-    <section class="card table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>主机名</th>
-            <th>OS</th>
-            <th>Tailnet IP</th>
-            <th>在线</th>
-            <th>路径</th>
-            <th>中继 / 直连地址</th>
-            <th>流量 (Rx / Tx)</th>
-            <th>按需探测</th>
-          </tr>
-        </thead>
-        <tbody id="tailnetBody"></tbody>
-      </table>
-    </section>
-  </main>
+  </div>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
   <script>
-    (() => {
-      const $ = (id) => document.getElementById(id);
-      let metricPoints = [];
-      let metricsCapacity = 360;
-      let eventSource = null;
-      let telemetryNodes = [];
-      let selectedNodeId = "";
-      let tailnetByIp = new Map();
-      let tailnetByHost = new Map();
+    (function () {
+      "use strict";
 
-      function showToast(msg, ok = true) {
-        const el = $("toast");
-        el.textContent = msg;
-        el.className = "notice " + (ok ? "ok" : "err");
-        el.classList.remove("hidden");
+      const ICONS = {
+        overview: '<svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>',
+        tailnet: '<svg class="icon" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><line x1="8.2" y1="10.9" x2="15.8" y2="7.1"/><line x1="8.2" y1="13.1" x2="15.8" y2="16.9"/></svg>',
+        external: '<svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M19 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h4"/></svg>',
+        chevron: '<svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="9 6 15 12 9 18"/></svg>',
+        back: '<svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="15 6 9 12 15 18"/></svg>',
+        close: '<svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+        power: '<svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.34 6.34a8 8 0 1 0 11.32 0"/></svg>',
+        bolt: '<svg class="icon icon-sm" viewBox="0 0 24 24"><polygon points="13 2 4 14 12 14 11 22 20 10 12 10 13 2"/></svg>',
+        ping: '<svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="2 12 6 12 9 5 14 19 17 12 22 12"/></svg>',
+        copy: '<svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="1.5"/><path d="M5 15H4a1.5 1.5 0 0 1-1.5-1.5V4A1.5 1.5 0 0 1 4 2.5h9.5A1.5 1.5 0 0 1 15 4v1"/></svg>',
+        lock: '<svg class="icon" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+        chip: '<svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/><line x1="9" y1="2.5" x2="9" y2="6"/><line x1="15" y1="2.5" x2="15" y2="6"/><line x1="9" y1="18" x2="9" y2="21.5"/><line x1="15" y1="18" x2="15" y2="21.5"/><line x1="2.5" y1="9" x2="6" y2="9"/><line x1="2.5" y1="15" x2="6" y2="15"/><line x1="18" y1="9" x2="21.5" y2="9"/><line x1="18" y1="15" x2="21.5" y2="15"/></svg>',
+        sun: '<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2.5" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="21.5"/><line x1="2.5" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="21.5" y2="12"/><line x1="5.3" y1="5.3" x2="7.1" y2="7.1"/><line x1="16.9" y1="16.9" x2="18.7" y2="18.7"/><line x1="18.7" y1="5.3" x2="16.9" y2="7.1"/><line x1="7.1" y1="16.9" x2="5.3" y2="18.7"/></svg>',
+        moon: '<svg class="icon" viewBox="0 0 24 24"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z"/></svg>',
+        pulse: '<svg class="icon" viewBox="0 0 24 24"><polyline points="2 12 6 12 9 5 14 19 17 12 22 12"/></svg>'
+      };
+
+      const ROLE_LABELS = {
+        router: "路由",
+        workstation: "台式机",
+        gpu: "算力机",
+        server: "服务器",
+        laptop: "笔记本",
+        dynamic: "动态",
+        device: "设备"
+      };
+
+      function getInitialParams() {
+        const sp = new URLSearchParams(window.location.search);
+        const qTheme = sp.get("theme");
+        const qView = sp.get("view");
+        const qDevice = sp.get("device");
+        let savedTheme = null;
+        let savedCollapsed = false;
+        try {
+          savedTheme = window.localStorage.getItem("lan_hub_theme");
+          savedCollapsed = window.localStorage.getItem("lan_hub_rail_collapsed") === "1";
+        } catch (_e) {}
+        return {
+          theme: qTheme === "dark" || qTheme === "light" ? qTheme : (savedTheme === "dark" ? "dark" : "light"),
+          view: qView === "detail" || qView === "tailnet" ? qView : "overview",
+          device: qDevice || null,
+          railCollapsed: savedCollapsed
+        };
       }
 
-      function clearChildren(node) {
-        while (node.firstChild) node.removeChild(node.firstChild);
+      const init = getInitialParams();
+      const state = {
+        theme: init.theme,
+        view: init.view,
+        activeDeviceId: init.device,
+        railCollapsed: init.railCollapsed,
+        drawerOpen: false,
+        chartMode: "all", // all | gpu | sys
+        procSort: "cpu",  // cpu | mem
+        procSortTouched: false,
+        tailnetFilter: "all",
+        loading: true,
+        refreshing: false,
+        globalError: null,
+        uiConfig: {
+          version: "",
+          subnet_cidr: "",
+          upsnap_public_url: "",
+          metrics_interval_sec: 10
+        },
+        devicesMeta: [],
+        nodes: [],
+        detailCache: {},     // device_id -> snapshot with history
+        detailLoading: false,
+        metricsRecent: [],   // points from /api/v1/metrics/recent
+        tailnet: {
+          available: false,
+          error: null,
+          backend_state: null,
+          actual_version: null,
+          expected_version: "",
+          version_match: null,
+          self: null,
+          peers: [],
+          summary: null
+        },
+        warnings: [],
+        wolBusy: {},
+        wolSent: {},
+        shutdownBusy: {},
+        shutdownSent: {},
+        pendingShutdownId: null,
+        pingBusy: {},
+        pingMap: {},         // key (device_id / ip / hostname) -> {avg_ms, min_ms, max_ms, path_type, via, reachable, error}
+        lastUpdated: null
+      };
+
+      let pollTimer = null;
+      let pollIntervalMs = 0;
+      let pollTick = 0;
+
+      /* ====================================================================
+         Utilities
+         ==================================================================== */
+      function esc(str) {
+        if (str === null || str === undefined) return "";
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
       }
 
-      function makeBadge(text, cls) {
-        const span = document.createElement("span");
-        span.className = "badge " + cls;
-        span.textContent = text;
-        return span;
+      function safeHttpUrl(raw) {
+        if (!raw || typeof raw !== "string") return "";
+        try {
+          const parsed = new URL(raw.trim(), window.location.origin);
+          if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+            return parsed.href;
+          }
+          return "";
+        } catch (_e) {
+          return "";
+        }
       }
 
-      function fmtBytes(n) {
-        const v = Number(n || 0);
-        if (v < 1024) return v + " B";
-        if (v < 1024 * 1024) return (v / 1024).toFixed(1) + " KB";
-        if (v < 1024 * 1024 * 1024) return (v / (1024 * 1024)).toFixed(1) + " MB";
-        return (v / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+      function extractPortLabel(urlStr) {
+        if (!urlStr) return "";
+        try {
+          const parsed = new URL(urlStr);
+          if (parsed.port) return ":" + parsed.port;
+          return parsed.protocol === "https:" ? ":443" : ":80";
+        } catch (_e) {
+          return "";
+        }
+      }
+
+      function roleLabel(role) {
+        if (!role) return "设备";
+        const key = String(role).toLowerCase();
+        return ROLE_LABELS[key] || String(role);
+      }
+
+      function shortCode(id) {
+        if (!id) return "ND";
+        const parts = String(id).split(/[-_]/).filter(Boolean);
+        if (parts.length >= 2) {
+          const last = parts[parts.length - 1];
+          if (last.length >= 2) return last.slice(0, 2).toUpperCase();
+          return (parts[0][0] + last[0]).toUpperCase();
+        }
+        const raw = parts[0] || String(id);
+        const m = raw.match(/^([A-Za-z]).*?(\d)/);
+        if (m) return (m[1] + m[2]).toUpperCase();
+        return raw.slice(0, 2).toUpperCase();
+      }
+
+      function shortGpuLabel(model) {
+        if (!model) return "";
+        return String(model)
+          .replace(/^NVIDIA\s+/i, "")
+          .replace(/^GeForce\s+/i, "")
+          .replace(/^AMD\s+/i, "")
+          .replace(/\s+\d+\s*(?:GB|GiB|G)$/i, "")
+          .trim() || String(model);
+      }
+
+      function fmtNum(v, digits) {
+        if (typeof v !== "number" || !Number.isFinite(v)) return null;
+        return Number(v.toFixed(digits));
+      }
+
+      function fmtPct(v, digits) {
+        const n = fmtNum(v, digits === undefined ? 0 : digits);
+        if (n === null) return null;
+        return n % 1 === 0 ? String(n) : n.toFixed(digits === undefined ? 1 : digits);
+      }
+
+      function fmtMbToGibNum(mb) {
+        if (typeof mb !== "number" || !Number.isFinite(mb)) return null;
+        return mb / 1024;
+      }
+
+      function fmtMemPair(usedMb, totalMb) {
+        if (typeof totalMb !== "number" || !Number.isFinite(totalMb) || totalMb <= 0) return null;
+        const totG = totalMb / 1024;
+        const totStr = Math.abs(totG - Math.round(totG)) < 0.05 ? String(Math.round(totG)) : totG.toFixed(1);
+        if (typeof usedMb !== "number" || !Number.isFinite(usedMb)) {
+          return "— / " + totStr + " GiB";
+        }
+        const usedG = usedMb / 1024;
+        const usedStr = usedMb < 1024 ? (Math.round(usedMb) + " MiB") : usedG.toFixed(1);
+        return usedStr + " / " + totStr + " GiB";
+      }
+
+      function fmtVramValue(mb) {
+        if (typeof mb !== "number" || !Number.isFinite(mb)) return null;
+        if (mb < 1024) return Math.round(mb) + " MiB";
+        const g = mb / 1024;
+        return g.toFixed(1) + "G";
+      }
+
+      function fmtVramTotal(mb) {
+        if (typeof mb !== "number" || !Number.isFinite(mb) || mb <= 0) return null;
+        const g = mb / 1024;
+        return (Math.abs(g - Math.round(g)) < 0.05 ? String(Math.round(g)) : g.toFixed(1)) + "G";
+      }
+
+      function fmtProcRss(mb) {
+        if (typeof mb !== "number" || !Number.isFinite(mb)) return "—";
+        if (mb >= 1024) return (mb / 1024).toFixed(1) + " GiB";
+        return Math.round(mb) + " MiB";
       }
 
       function fmtUptime(sec) {
-        if (sec == null) return "降级/不可用";
-        const s = Math.floor(sec);
-        const d = Math.floor(s / 86400);
-        const h = Math.floor((s % 86400) / 3600);
-        const m = Math.floor((s % 3600) / 60);
-        return (d > 0 ? d + "天 " : "") + h + "时 " + m + "分";
+        if (typeof sec !== "number" || !Number.isFinite(sec) || sec < 0) return "—";
+        const total = Math.floor(sec);
+        const d = Math.floor(total / 86400);
+        const h = Math.floor((total % 86400) / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        if (d > 0) return d + "d " + String(h).padStart(2, "0") + "h";
+        if (h > 0) return h + "h " + String(m).padStart(2, "0") + "m";
+        return m + "m";
       }
 
-      async function api(path, options = {}) {
-        const res = await fetch(path, {
-          headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-          ...options,
+      function fmtLoad(m) {
+        if (!m) return "—";
+        const parts = [m.load_1m, m.load_5m, m.load_15m];
+        if (parts.some((x) => typeof x === "number" && Number.isFinite(x))) {
+          return parts.map((x) => (typeof x === "number" && Number.isFinite(x) ? x.toFixed(2) : "—")).join(" / ");
+        }
+        if (typeof m.cpu_pct === "number" && Number.isFinite(m.cpu_pct)) {
+          return m.cpu_pct.toFixed(1) + "%";
+        }
+        return "—";
+      }
+
+      function fmtCpuDetail(m) {
+        if (!m) return null;
+        if (m.cpu_detail && String(m.cpu_detail).trim()) return String(m.cpu_detail).trim();
+        const segs = [];
+        if (typeof m.cpu_cores === "number" && m.cpu_cores > 0) {
+          segs.push(m.cpu_cores + " 核");
+        }
+        if (typeof m.load_1m === "number" && Number.isFinite(m.load_1m)) {
+          segs.push("负载 " + m.load_1m.toFixed(2));
+        }
+        return segs.length > 0 ? segs.join(" · ") : null;
+      }
+
+      function fmtClock(date) {
+        const pad = (n) => String(n).padStart(2, "0");
+        return pad(date.getHours()) + ":" + pad(date.getMinutes());
+      }
+
+      function fmtTsLabel(ts) {
+        const num = Number(ts);
+        if (!Number.isFinite(num) || num <= 0) return "";
+        const d = new Date(num > 1e12 ? num : num * 1000);
+        const pad = (n) => String(n).padStart(2, "0");
+        return pad(d.getHours()) + ":" + pad(d.getMinutes());
+      }
+
+      function isMobileOrTablet() {
+        return window.innerWidth <= 1023;
+      }
+
+      function persistPrefs() {
+        try {
+          window.localStorage.setItem("lan_hub_theme", state.theme);
+          window.localStorage.setItem("lan_hub_rail_collapsed", state.railCollapsed ? "1" : "0");
+        } catch (_e) {}
+      }
+
+      function syncShellState() {
+        const shell = document.getElementById("appShell");
+        const toggleBtn = document.getElementById("navToggleBtn");
+        shell.classList.toggle("is-rail-collapsed", state.railCollapsed && !isMobileOrTablet());
+        shell.classList.toggle("is-drawer-open", state.drawerOpen && isMobileOrTablet());
+        const active = isMobileOrTablet() ? state.drawerOpen : !state.railCollapsed;
+        toggleBtn.classList.toggle("is-active", isMobileOrTablet() && state.drawerOpen);
+        toggleBtn.setAttribute("aria-expanded", active ? "true" : "false");
+      }
+
+      function syncThemeUi() {
+        document.documentElement.setAttribute("data-theme", state.theme);
+        document.querySelectorAll("[data-theme-btn]").forEach((btn) => {
+          const active = btn.getAttribute("data-theme-btn") === state.theme;
+          btn.classList.toggle("is-active", active);
+          btn.setAttribute("aria-pressed", active ? "true" : "false");
         });
+        document.getElementById("mobileThemeBtn").innerHTML = state.theme === "dark" ? ICONS.sun : ICONS.moon;
+      }
+
+      function showToast(text, isDanger) {
+        const region = document.getElementById("toastRegion");
+        const el = document.createElement("div");
+        el.className = "toast mono";
+        el.innerHTML = `<span class="toast-dot ${isDanger ? "is-danger" : ""}" aria-hidden="true"></span><span>${esc(text)}</span>`;
+        region.appendChild(el);
+        requestAnimationFrame(() => el.classList.add("is-visible"));
+        window.setTimeout(() => {
+          el.classList.remove("is-visible");
+          window.setTimeout(() => el.remove(), 220);
+        }, 2800);
+      }
+
+      function closeDrawer() {
+        if (state.drawerOpen) {
+          state.drawerOpen = false;
+          syncShellState();
+        }
+      }
+
+      async function api(path, options) {
+        const opts = options || {};
+        const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+        const res = await fetch(path, Object.assign({}, opts, { headers }));
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data.error || "请求失败 (" + res.status + ")");
+          const msg = (data && data.error) ? data.error : ("请求失败 (" + res.status + ")");
+          throw new Error(msg);
         }
         return data;
       }
 
-      function drawSpark(svgId, values, color, maxFixed = null) {
-        const svg = $(svgId);
-        clearChildren(svg);
-        const ns = "http://www.w3.org/2000/svg";
-        const valid = values.filter((v) => typeof v === "number" && Number.isFinite(v));
-        if (valid.length === 0) return;
+      /* ====================================================================
+         Data Normalization & Merge
+         ==================================================================== */
+      function buildTailnetNodes() {
+        const list = [];
+        const seen = new Set();
+        const tn = state.tailnet;
+        if (!tn || !tn.available) return list;
 
-        const maxVal = maxFixed != null ? maxFixed : Math.max(1, ...valid) * 1.15;
-        const w = 400;
-        const h = 100;
-        const pad = 8;
-        const step = values.length > 1 ? w / (values.length - 1) : 0;
-
-        const pts = [];
-        values.forEach((v, i) => {
-          if (typeof v !== "number" || !Number.isFinite(v)) return;
-          const x = values.length > 1 ? i * step : w / 2;
-          const ratio = Math.min(1, Math.max(0, v / maxVal));
-          const y = h - pad - ratio * (h - pad * 2);
-          pts.push([x.toFixed(1), y.toFixed(1)]);
-        });
-        if (pts.length === 0) return;
-
-        if (pts.length === 1) {
-          const dot = document.createElementNS(ns, "circle");
-          dot.setAttribute("cx", pts[0][0]);
-          dot.setAttribute("cy", pts[0][1]);
-          dot.setAttribute("r", "4");
-          dot.setAttribute("fill", color);
-          svg.appendChild(dot);
-          return;
-        }
-
-        const line = document.createElementNS(ns, "polyline");
-        line.setAttribute("fill", "none");
-        line.setAttribute("stroke", color);
-        line.setAttribute("stroke-width", "2.2");
-        line.setAttribute("points", pts.map((p) => p.join(",")).join(" "));
-        svg.appendChild(line);
-
-        const area = document.createElementNS(ns, "polygon");
-        area.setAttribute("fill", color);
-        area.setAttribute("fill-opacity", "0.12");
-        const firstX = pts[0][0];
-        const lastX = pts[pts.length - 1][0];
-        area.setAttribute(
-          "points",
-          firstX + "," + (h - pad) + " " + pts.map((p) => p.join(",")).join(" ") + " " + lastX + "," + (h - pad)
-        );
-        svg.appendChild(area);
-      }
-
-      function renderMetrics() {
-        $("bufferMeta").textContent = metricPoints.length + " / " + metricsCapacity + " 点";
-        const latest = metricPoints[metricPoints.length - 1];
-        if (!latest) return;
-
-        const cpuTxt = latest.cpu_pct != null ? latest.cpu_pct.toFixed(1) + "%" : "N/A";
-        const loadTxt = latest.load_1m != null ? latest.load_1m.toFixed(2) : "N/A";
-        $("kpiCpuLoad").textContent = cpuTxt + " / " + loadTxt;
-        $("loadLatest").textContent = loadTxt;
-        $("kpiUptime").textContent = "运行时长：" + fmtUptime(latest.uptime_sec);
-
-        if (latest.mem_used_pct != null) {
-          $("kpiMem").textContent = latest.mem_used_pct.toFixed(1) + "%";
-          $("memLatest").textContent = latest.mem_used_pct.toFixed(1) + "%";
-          $("kpiMemSub").textContent = latest.mem_used_mb + " / " + latest.mem_total_mb + " MB";
-        } else {
-          $("kpiMem").textContent = "N/A";
-          $("memLatest").textContent = "降级";
-          $("kpiMemSub").textContent = latest.degraded ? "非 Linux /proc 降级快照" : "-";
-        }
-
-        drawSpark("loadChart", metricPoints.map((p) => p.load_1m), "#38bdf8");
-        drawSpark("memChart", metricPoints.map((p) => p.mem_used_pct), "#3fb950", 100);
-      }
-
-      function renderSelectedNode() {
-        const node = telemetryNodes.find((n) => n.device_id === selectedNodeId) || telemetryNodes[0];
-        const statusBadge = $("hostStatusBadge");
-        const errBox = $("nodeError");
-        const procBody = $("procBody");
-        clearChildren(procBody);
-
-        if (!node) {
-          statusBadge.textContent = "无节点";
-          statusBadge.className = "badge b-muted";
-          $("nodeCpu").textContent = "-";
-          $("nodeMem").textContent = "-";
-          $("nodeLoad").textContent = "-";
-          $("nodeDisk").textContent = "-";
-          errBox.classList.add("hidden");
-          return;
-        }
-
-        selectedNodeId = node.device_id;
-        $("hostSelect").value = selectedNodeId;
-        const stCls = node.status === "ok" ? "b-ok" : node.status === "unconfigured" ? "b-muted" : "b-err";
-        statusBadge.textContent = node.mode + " · " + node.status;
-        statusBadge.className = "badge " + stCls;
-
-        if (node.error) {
-          errBox.textContent = node.error;
-          errBox.classList.remove("hidden");
-        } else {
-          errBox.classList.add("hidden");
-        }
-
-        const m = node.metrics || {};
-        $("nodeCpu").textContent = m.cpu_pct != null ? Number(m.cpu_pct).toFixed(1) + "%" : "N/A";
-        $("nodeMem").textContent = m.mem_used_pct != null ? Number(m.mem_used_pct).toFixed(1) + "%" : "N/A";
-        $("nodeLoad").textContent =
-          m.load_1m != null
-            ? [m.load_1m, m.load_5m, m.load_15m].map((v) => (v != null ? Number(v).toFixed(2) : "-")).join(" / ")
-            : "N/A";
-        $("nodeDisk").textContent =
-          m.disk_used_pct != null
-            ? Number(m.disk_used_pct).toFixed(1) + "% / " + (m.disk_free_gb != null ? m.disk_free_gb + " GB" : "-")
-            : "N/A";
-
-        const procs = node.processes || [];
-        if (procs.length === 0) {
-          const tr = document.createElement("tr");
-          const td = document.createElement("td");
-          td.colSpan = 5;
-          td.className = "muted";
-          td.textContent = node.status === "ok" ? "当前无进程数据（非 Linux 或采集源未返回）" : "未获取到进程列表";
-          tr.appendChild(td);
-          procBody.appendChild(tr);
-          return;
-        }
-        procs.forEach((p) => {
-          const tr = document.createElement("tr");
-          [p.pid, p.name, p.state, Number(p.rss_mb || 0).toFixed(1), p.threads].forEach((val, idx) => {
-            const td = document.createElement("td");
-            if (idx === 0 || idx >= 2) td.className = "mono";
-            td.textContent = String(val);
-            tr.appendChild(td);
+        function pushNode(n, isSelf) {
+          if (!n) return;
+          const ip = Array.isArray(n.tailscale_ips) && n.tailscale_ips.length > 0 ? n.tailscale_ips[0] : "";
+          const name = n.hostname || n.dns_name || ip || "unknown";
+          const key = (ip || name).toLowerCase();
+          if (seen.has(key)) return;
+          seen.add(key);
+          const online = Boolean(n.online);
+          const rawPath = isSelf ? "self" : (n.path_type || "none");
+          list.push({
+            name: name,
+            dnsName: n.dns_name || "",
+            os: n.os || "",
+            ip: ip,
+            online: online,
+            isSelf: isSelf,
+            pathType: online ? rawPath : "offline",
+            curAddr: n.cur_addr || "",
+            peerRelay: n.peer_relay || "",
+            relay: n.relay || "",
+            coreId: matchCoreDeviceId(name, ip)
           });
-          procBody.appendChild(tr);
-        });
-      }
-
-      function renderTelemetryNodes(data) {
-        telemetryNodes = data.nodes || [];
-        const sel = $("hostSelect");
-        clearChildren(sel);
-        telemetryNodes.forEach((n) => {
-          const opt = document.createElement("option");
-          opt.value = n.device_id;
-          opt.textContent = n.name + " (" + n.device_id + " · " + n.mode + ")";
-          sel.appendChild(opt);
-        });
-        if (!telemetryNodes.some((n) => n.device_id === selectedNodeId)) {
-          const localNode = telemetryNodes.find((n) => n.mode === "local");
-          selectedNodeId = localNode ? localNode.device_id : (telemetryNodes[0] ? telemetryNodes[0].device_id : "");
         }
-        renderSelectedNode();
+
+        if (tn.self) pushNode(tn.self, true);
+        if (Array.isArray(tn.peers)) {
+          tn.peers.forEach((p) => pushNode(p, false));
+        }
+        return list;
       }
 
-      function leaseBadgeClass(state) {
-        if (state === "active") return "b-ok";
-        if (state === "expired") return "b-warn";
-        if (state === "absent") return "b-muted";
-        return "b-warn";
-      }
-
-      function pathBadgeClass(path) {
-        if (path === "direct") return "b-ok";
-        if (path === "peer_relay") return "b-info";
-        if (path === "derp") return "b-warn";
-        return "b-muted";
-      }
-
-      function findPeerForDevice(dev) {
-        if (dev.tailnet_ip && tailnetByIp.has(dev.tailnet_ip)) return tailnetByIp.get(dev.tailnet_ip);
-        if (dev.device_id && tailnetByHost.has(dev.device_id.toLowerCase())) {
-          return tailnetByHost.get(dev.device_id.toLowerCase());
+      function matchCoreDeviceId(hostname, ip) {
+        const devices = getMergedDevices();
+        const lowHost = String(hostname || "").toLowerCase();
+        for (let i = 0; i < devices.length; i++) {
+          const d = devices[i];
+          if (ip && d.tailnet_ip && d.tailnet_ip === ip) return d.device_id;
+          if (lowHost && d.device_id && d.device_id.toLowerCase() === lowHost) return d.device_id;
         }
         return null;
       }
 
-      function renderDevices(data) {
-        const grid = $("devicesGrid");
-        clearChildren(grid);
-        const devices = data.devices || [];
-        $("kpiDevices").textContent = String(devices.length);
-        $("kpiLeaseState").textContent = data.lease_file_available
-          ? "租约源：dnsmasq.leases 已就绪"
-          : "租约源：缺失（已降级 unknown）";
-
-        if (devices.length === 0) {
-          const empty = document.createElement("div");
-          empty.className = "card";
-          empty.textContent = "暂无已配置或动态发现的设备。";
-          grid.appendChild(empty);
-          return;
+      function findPeerForDevice(d) {
+        const tn = state.tailnet;
+        if (!tn || !tn.available) return null;
+        const candidates = [];
+        if (tn.self) candidates.push(Object.assign({ _isSelf: true }, tn.self));
+        if (Array.isArray(tn.peers)) tn.peers.forEach((p) => candidates.push(p));
+        const lowId = String(d.device_id || "").toLowerCase();
+        for (let i = 0; i < candidates.length; i++) {
+          const p = candidates[i];
+          const ips = Array.isArray(p.tailscale_ips) ? p.tailscale_ips : [];
+          if (d.tailnet_ip && ips.includes(d.tailnet_ip)) return p;
+          if (p.hostname && p.hostname.toLowerCase() === lowId) return p;
         }
-
-        devices.forEach((dev) => {
-          const card = document.createElement("div");
-          card.className = "card device-card";
-
-          const top = document.createElement("div");
-          top.className = "device-top";
-          const titleBox = document.createElement("div");
-          const nameEl = document.createElement("div");
-          nameEl.className = "device-name";
-          nameEl.textContent = dev.name;
-          const idEl = document.createElement("div");
-          idEl.className = "device-id";
-          idEl.textContent = dev.device_id + " · " + dev.role;
-          titleBox.appendChild(nameEl);
-          titleBox.appendChild(idEl);
-
-          const badges = document.createElement("div");
-          badges.style.display = "flex";
-          badges.style.gap = "6px";
-          badges.appendChild(makeBadge(dev.lease_state, leaseBadgeClass(dev.lease_state)));
-          const peer = findPeerForDevice(dev);
-          if (peer) {
-            badges.appendChild(
-              makeBadge(peer.online ? peer.path_type : "offline", peer.online ? pathBadgeClass(peer.path_type) : "b-err")
-            );
-          }
-          top.appendChild(titleBox);
-          top.appendChild(badges);
-          card.appendChild(top);
-
-          const kv = document.createElement("div");
-          kv.className = "kv";
-          [
-            ["IPv4", dev.ip || "-"],
-            ["MAC", dev.mac || "-"],
-            ["Tailnet", dev.tailnet_ip || "-"],
-            ["遥测", dev.telemetry_mode || "none"],
-            ["WOL", dev.upsnap_id ? "UpSnap 回环" : (dev.mac ? "UDP 102B" : "未配置")],
-          ].forEach(([k, v]) => {
-            const ke = document.createElement("div");
-            ke.className = "k";
-            ke.textContent = k;
-            const ve = document.createElement("div");
-            ve.textContent = v;
-            kv.appendChild(ke);
-            kv.appendChild(ve);
-          });
-          card.appendChild(kv);
-
-          if (dev.capabilities && dev.capabilities.length > 0) {
-            const tags = document.createElement("div");
-            tags.className = "tags";
-            dev.capabilities.forEach((c) => tags.appendChild(makeBadge(c, "b-muted")));
-            card.appendChild(tags);
-          }
-
-          const msg = document.createElement("div");
-          msg.className = "device-msg";
-
-          const btns = document.createElement("div");
-          btns.className = "device-btns";
-
-          if (dev.upsnap_id || dev.mac) {
-            const wakeBtn = document.createElement("button");
-            wakeBtn.type = "button";
-            wakeBtn.className = "primary";
-            wakeBtn.textContent = "唤醒 (WOL)";
-            wakeBtn.addEventListener("click", async () => {
-              wakeBtn.disabled = true;
-              msg.textContent = "正在发送 WOL 魔术包...";
-              try {
-                const res = await api("/api/v1/devices/" + encodeURIComponent(dev.device_id) + "/wake", {
-                  method: "POST",
-                });
-                msg.textContent = "已唤醒 (" + res.method + ")";
-                showToast(dev.name + " 唤醒指令已下发（" + res.method + "）", true);
-              } catch (err) {
-                msg.textContent = err.message;
-                showToast(err.message, false);
-              } finally {
-                wakeBtn.disabled = false;
-              }
-            });
-            btns.appendChild(wakeBtn);
-          }
-
-          if (dev.telemetry_mode && dev.telemetry_mode !== "none") {
-            const viewBtn = document.createElement("button");
-            viewBtn.type = "button";
-            viewBtn.textContent = "查看监控";
-            viewBtn.addEventListener("click", () => {
-              selectedNodeId = dev.device_id;
-              renderSelectedNode();
-              $("hostSelect").scrollIntoView({ behavior: "smooth", block: "center" });
-            });
-            btns.appendChild(viewBtn);
-          }
-
-          card.appendChild(btns);
-          card.appendChild(msg);
-          grid.appendChild(card);
-        });
+        return null;
       }
 
-      function renderTailnet(data) {
-        tailnetByIp = new Map();
-        tailnetByHost = new Map();
-        const tbody = $("tailnetBody");
-        clearChildren(tbody);
+      function getMergedDevices() {
+        const metaMap = new Map();
+        state.devicesMeta.forEach((m) => metaMap.set(m.device_id, m));
+        const out = [];
+        const usedIds = new Set();
 
-        if (!data.available) {
-          $("kpiTailnet").textContent = "离线";
-          $("kpiTailnetVer").textContent = data.error || "不可用";
-          const tr = document.createElement("tr");
-          const td = document.createElement("td");
-          td.colSpan = 8;
-          td.textContent = "Tailnet 状态不可用：" + (data.error || "未知原因");
-          tr.appendChild(td);
-          tbody.appendChild(tr);
-          return;
-        }
-
-        const sum = data.summary || {};
-        $("kpiTailnet").textContent = (sum.online_peers || 0) + " / " + (sum.peer_count || 0);
-        const matchText =
-          data.version_match === true ? "一致" : data.version_match === false ? "不匹配" : "未知";
-        $("kpiTailnetVer").textContent =
-          "版本 " + (data.actual_version || "-") + " / 基线 " + data.expected_version + " (" + matchText + ")";
-
-        const peers = data.peers || [];
-        peers.forEach((p) => {
-          (p.tailscale_ips || []).forEach((ip) => tailnetByIp.set(ip, p));
-          if (p.hostname) tailnetByHost.set(p.hostname.toLowerCase(), p);
-
-          const target = (p.tailscale_ips && p.tailscale_ips[0]) || p.hostname || "";
-          const tr = document.createElement("tr");
-          [p.hostname || p.dns_name || "-", p.os || "-", (p.tailscale_ips && p.tailscale_ips[0]) || "-"].forEach(
-            (val, idx) => {
-              const td = document.createElement("td");
-              if (idx === 2) td.className = "mono";
-              td.textContent = val;
-              tr.appendChild(td);
-            }
-          );
-
-          const onlineTd = document.createElement("td");
-          onlineTd.appendChild(makeBadge(p.online ? "online" : "offline", p.online ? "b-ok" : "b-err"));
-          tr.appendChild(onlineTd);
-
-          const pathTd = document.createElement("td");
-          pathTd.appendChild(makeBadge(p.path_type || "none", pathBadgeClass(p.path_type)));
-          tr.appendChild(pathTd);
-
-          const addrTd = document.createElement("td");
-          addrTd.className = "mono";
-          addrTd.textContent = p.cur_addr || p.peer_relay || p.relay || "-";
-          tr.appendChild(addrTd);
-
-          const txTd = document.createElement("td");
-          txTd.className = "mono";
-          txTd.textContent = fmtBytes(p.rx_bytes) + " / " + fmtBytes(p.tx_bytes);
-          tr.appendChild(txTd);
-
-          const pingTd = document.createElement("td");
-          pingTd.style.display = "flex";
-          pingTd.style.alignItems = "center";
-          pingTd.style.gap = "8px";
-          const pingBtn = document.createElement("button");
-          pingBtn.type = "button";
-          pingBtn.className = "compact";
-          pingBtn.textContent = "Ping";
-          pingBtn.disabled = !target;
-          const pingOut = document.createElement("span");
-          pingOut.className = "muted mono";
-          pingBtn.addEventListener("click", async () => {
-            pingBtn.disabled = true;
-            pingOut.textContent = "探测中...";
-            try {
-              const res = await api("/api/v1/tailnet/ping", {
-                method: "POST",
-                body: JSON.stringify({ target, count: 3 }),
-              });
-              if (res.reachable) {
-                pingOut.textContent =
-                  res.path_type + " · " + res.min_ms + "/" + res.avg_ms + "/" + res.max_ms + " ms";
-              } else {
-                pingOut.textContent = "不可达：" + (res.error || "无响应");
-              }
-            } catch (err) {
-              pingOut.textContent = err.message;
-            } finally {
-              pingBtn.disabled = false;
-            }
-          });
-          pingTd.appendChild(pingBtn);
-          pingTd.appendChild(pingOut);
-          tr.appendChild(pingTd);
-
-          tbody.appendChild(tr);
+        state.nodes.forEach((n) => {
+          const meta = metaMap.get(n.device_id) || {};
+          usedIds.add(n.device_id);
+          out.push(Object.assign({}, meta, n, {
+            capabilities: Array.isArray(n.capabilities) ? n.capabilities : (Array.isArray(meta.capabilities) ? meta.capabilities : []),
+            shutdown_mode: n.shutdown_mode || meta.shutdown_mode || "none",
+            telemetry_mode: n.mode || meta.telemetry_mode || "none",
+            telemetry_url: meta.telemetry_url || null,
+            ssh_target: meta.ssh_target || null,
+            upsnap_id: meta.upsnap_id || null,
+            lease_state: meta.lease_state || "unknown"
+          }));
         });
+
+        // Append devices that exist only in /api/v1/devices (e.g. dynamic leases without telemetry entry)
+        state.devicesMeta.forEach((m) => {
+          if (usedIds.has(m.device_id)) return;
+          if (m.role === "dynamic") return;
+          out.push(Object.assign({
+            mode: m.telemetry_mode || "none",
+            status: "unconfigured",
+            error: null,
+            ssh_setup_hint: null,
+            metrics: null,
+            processes: []
+          }, m));
+        });
+
+        return out;
       }
 
-      function connectSse() {
-        if (eventSource) eventSource.close();
-        const badge = $("sseBadge");
-        badge.textContent = "SSE 连接中";
-        badge.className = "badge b-warn";
+      function deviceCanWol(d) {
+        return Array.isArray(d.capabilities) && d.capabilities.includes("wol");
+      }
 
-        eventSource = new EventSource("/api/v1/metrics/stream");
-        eventSource.addEventListener("snapshot", (ev) => {
-          const payload = JSON.parse(ev.data);
-          metricPoints = Array.isArray(payload.points) ? payload.points : [];
-          renderMetrics();
-          badge.textContent = "SSE 实时";
-          badge.className = "badge b-ok";
-        });
-        eventSource.addEventListener("metric", (ev) => {
-          const point = JSON.parse(ev.data);
-          metricPoints.push(point);
-          if (metricPoints.length > metricsCapacity) {
-            metricPoints = metricPoints.slice(metricPoints.length - metricsCapacity);
+      function deviceCanShutdown(d) {
+        return Array.isArray(d.capabilities)
+          && d.capabilities.includes("shutdown")
+          && Boolean(d.shutdown_mode)
+          && d.shutdown_mode !== "none";
+      }
+
+      function deviceHasGpu(d) {
+        return Boolean(d.gpu_model) || Boolean(d.metrics && d.metrics.gpu);
+      }
+
+      function getDeviceVisualStatus(d) {
+        if (d.status === "ok") return "online";
+        if (d.status === "unreachable") return "unreachable";
+        const peer = findPeerForDevice(d);
+        if (peer) return peer.online ? "online" : "offline";
+        return "unconfigured";
+      }
+
+      function statusDotClass(vs) {
+        if (vs === "online") return "dot-ok";
+        if (vs === "unreachable") return "dot-err";
+        if (vs === "offline") return "dot-off";
+        return "dot-warn";
+      }
+
+      function collectorBadge(d) {
+        const mode = d.mode || d.telemetry_mode || "none";
+        if (d.status === "ok") {
+          if (mode === "local") return { label: "proc", cls: "badge-ok" };
+          if (mode === "http_json") {
+            const port = extractPortLabel(d.telemetry_url);
+            return { label: port ? ("HTTP " + port) : "HTTP", cls: "badge-ok" };
           }
-          renderMetrics();
-          badge.textContent = "SSE 实时";
-          badge.className = "badge b-ok";
-        });
-        eventSource.onerror = () => {
-          badge.textContent = "SSE 重连中";
-          badge.className = "badge b-err";
+          if (mode === "ssh_readonly") return { label: "SSH", cls: "badge-ok" };
+          return { label: "在线", cls: "badge-ok" };
+        }
+        if (d.status === "unreachable") {
+          if (mode === "ssh_readonly") return { label: "SSH 不可达", cls: "badge-danger" };
+          if (mode === "http_json") return { label: "HTTP 不可达", cls: "badge-danger" };
+          return { label: "不可达", cls: "badge-danger" };
+        }
+        if (mode === "ssh_readonly") return { label: "SSH 未配", cls: "" };
+        if (mode === "http_json") return { label: "HTTP 未配", cls: "" };
+        return { label: "未配置", cls: "" };
+      }
+
+      function linkBadgeHtml(node) {
+        if (!node.online) return '<span class="badge">离线</span>';
+        if (node.isSelf || node.pathType === "self") return '<span class="badge badge-ok">本机</span>';
+        if (node.pathType === "direct") return '<span class="badge badge-ok">直连</span>';
+        if (node.pathType === "peer_relay") return '<span class="badge badge-role">Relay</span>';
+        if (node.pathType === "derp") return '<span class="badge badge-warn">DERP</span>';
+        return '<span class="badge badge-role">在线</span>';
+      }
+
+      function resolvePingResult(d) {
+        const keys = [d.device_id, d.tailnet_ip, d.ip].filter(Boolean);
+        for (let i = 0; i < keys.length; i++) {
+          if (state.pingMap[keys[i]]) return state.pingMap[keys[i]];
+        }
+        return null;
+      }
+
+      function resolvePingTarget(d) {
+        return d.tailnet_ip || d.ip || d.device_id || "";
+      }
+
+      function buildDeviceHistory(d) {
+        const detail = state.detailCache[d.device_id];
+        const rawHist = (detail && Array.isArray(detail.history)) ? detail.history.slice() : [];
+        const isLocal = (d.mode === "local" || d.telemetry_mode === "local" || d.device_id === "local");
+        const pts = [];
+        const seenTs = new Set();
+
+        function pushPoint(p) {
+          if (!p) return;
+          const ts = Number(p.ts !== undefined ? p.ts : p.timestamp);
+          const key = Number.isFinite(ts) ? Math.round(ts) : ("idx-" + pts.length);
+          if (seenTs.has(key)) return;
+          seenTs.add(key);
+          pts.push({
+            ts: Number.isFinite(ts) ? ts : 0,
+            cpu_pct: typeof p.cpu_pct === "number" && Number.isFinite(p.cpu_pct) ? p.cpu_pct : null,
+            mem_used_pct: typeof p.mem_used_pct === "number" && Number.isFinite(p.mem_used_pct) ? p.mem_used_pct : null,
+            gpu_util_pct: typeof p.gpu_util_pct === "number" && Number.isFinite(p.gpu_util_pct) ? p.gpu_util_pct : null,
+            gpu_vram_pct: typeof p.gpu_vram_pct === "number" && Number.isFinite(p.gpu_vram_pct) ? p.gpu_vram_pct : null,
+            gpu_temp_c: typeof p.gpu_temp_c === "number" && Number.isFinite(p.gpu_temp_c) ? p.gpu_temp_c : null
+          });
+        }
+
+        rawHist.forEach(pushPoint);
+        if (isLocal && pts.length < 2 && Array.isArray(state.metricsRecent)) {
+          state.metricsRecent.forEach(pushPoint);
+        }
+
+        pts.sort((a, b) => a.ts - b.ts);
+        return pts;
+      }
+
+      /* ====================================================================
+         Topbar & Navigation Renderers
+         ==================================================================== */
+      function syncTopbar() {
+        const subnetEl = document.getElementById("brandSubnet");
+        subnetEl.textContent = state.uiConfig.subnet_cidr || "—";
+
+        const devices = getMergedDevices();
+        const onlineCount = devices.filter((d) => getDeviceVisualStatus(d) === "online").length;
+        const totalCount = devices.length;
+        const dotEl = document.getElementById("topStatusDot");
+        const txtEl = document.getElementById("topStatusText");
+
+        if (totalCount === 0) {
+          dotEl.className = "dot dot-off";
+          txtEl.textContent = "—/—";
+        } else {
+          dotEl.className = onlineCount === totalCount ? "dot dot-ok" : (onlineCount > 0 ? "dot dot-warn" : "dot dot-err");
+          txtEl.textContent = onlineCount + "/" + totalCount;
+        }
+
+        if (state.lastUpdated) {
+          document.getElementById("topTime").textContent = fmtClock(state.lastUpdated);
+        }
+      }
+
+      function renderNav() {
+        const devices = getMergedDevices();
+        const tnNodes = buildTailnetNodes();
+        const tnOnline = tnNodes.filter((n) => n.online).length;
+        const tnTotal = tnNodes.length;
+        const tnBadge = tnTotal > 0 ? (tnOnline + "/" + tnTotal) : "—";
+
+        const upsnapHref = safeHttpUrl(state.uiConfig.upsnap_public_url);
+        const upsnapPort = extractPortLabel(upsnapHref);
+        const upsnapAttr = upsnapHref
+          ? `href="${esc(upsnapHref)}" target="_blank" rel="noopener noreferrer"`
+          : `href="javascript:void(0)" aria-disabled="true"`;
+
+        const isOverviewExact = state.view === "overview";
+        const isTailnet = state.view === "tailnet";
+
+        document.getElementById("leftRail").innerHTML = `
+          <div class="rail-drawer-head">
+            <span class="mono" style="font-weight:700;font-size:14px;">lan-hub</span>
+            <button type="button" class="icon-btn" data-drawer-close="1" aria-label="关闭导航">${ICONS.close}</button>
+          </div>
+
+          <div>
+            <div class="rail-label">导航</div>
+            <nav class="rail-nav" aria-label="主导航">
+              <button type="button" class="rail-item ${isOverviewExact ? "is-active" : ""}" data-nav="overview" title="设备总览">
+                <span class="rail-left">${ICONS.overview}<span class="rail-text">设备总览</span></span>
+                <span class="rail-badge mono">${devices.length}</span>
+              </button>
+              <button type="button" class="rail-item ${isTailnet ? "is-active" : ""}" data-nav="tailnet" title="Tailnet">
+                <span class="rail-left">${ICONS.tailnet}<span class="rail-text">Tailnet</span></span>
+                <span class="rail-badge mono">${esc(tnBadge)}</span>
+              </button>
+            </nav>
+          </div>
+
+          <div class="rail-divider">
+            <div class="rail-label">设备</div>
+            <nav class="rail-nav" aria-label="设备入口">
+              ${devices.length > 0 ? devices.map((d) => {
+                const isDevActive = state.view === "detail" && state.activeDeviceId === d.device_id;
+                const dotCls = statusDotClass(getDeviceVisualStatus(d));
+                const rLabel = roleLabel(d.role);
+                return `
+                  <button type="button" class="rail-item ${isDevActive ? "is-active" : ""}" data-open-device="${esc(d.device_id)}" title="${esc(d.device_id)} · ${esc(rLabel)}">
+                    <span class="rail-left mono" style="font-size:13px;">
+                      <span class="dot ${dotCls} rail-dev-dot" aria-hidden="true"></span>
+                      <span class="rail-dev-short">${esc(shortCode(d.device_id))}</span>
+                      <span class="rail-text">${esc(d.device_id)}</span>
+                    </span>
+                    <span class="rail-role">${esc(rLabel)}</span>
+                  </button>
+                `;
+              }).join("") : `<div style="padding:4px 10px;font-size:12px;color:var(--text-muted);">暂无设备</div>`}
+            </nav>
+          </div>
+
+          <div class="rail-divider">
+            <div class="rail-label">工具</div>
+            <a class="rail-item ${upsnapHref ? "" : "is-disabled"}" ${upsnapAttr} title="${upsnapHref ? ("UpSnap (" + esc(upsnapHref) + ")") : "UpSnap 地址未加载"}">
+              <span class="rail-left">${ICONS.external}<span class="rail-text">UpSnap</span></span>
+              ${upsnapPort ? `<span class="rail-badge mono">${esc(upsnapPort)}</span>` : ""}
+            </a>
+          </div>
+        `;
+
+        document.getElementById("bottomNav").innerHTML = `
+          <button type="button" class="bottom-item ${isOverviewExact || state.view === "detail" ? "is-active" : ""}" data-nav="overview">
+            ${ICONS.overview}
+            <span>总览</span>
+          </button>
+          <button type="button" class="bottom-item ${isTailnet ? "is-active" : ""}" data-nav="tailnet">
+            ${ICONS.tailnet}
+            <span>Tailnet</span>
+          </button>
+          <a class="bottom-item ${upsnapHref ? "" : "is-disabled"}" ${upsnapAttr}>
+            ${ICONS.external}
+            <span>UpSnap</span>
+          </a>
+        `;
+      }
+
+      /* ====================================================================
+         Chart Builder (1px Hairline SVG · Real History Only, Zero Fake Data)
+         ==================================================================== */
+      function getAvailableChartModes(d, history) {
+        const hasGpuSeries = deviceHasGpu(d) && history.some((p) =>
+          p.gpu_util_pct !== null || p.gpu_vram_pct !== null || p.gpu_temp_c !== null
+        );
+        if (hasGpuSeries) return ["all", "gpu", "sys"];
+        return ["sys"];
+      }
+
+      function buildChartSeries(d, mode, history) {
+        const m = d.metrics || {};
+        const g = m.gpu || null;
+        const latest = history[history.length - 1] || {};
+
+        function makeSeries(label, key, role, dashed, valText) {
+          const hasAny = history.some((p) => typeof p[key] === "number" && Number.isFinite(p[key]));
+          if (!hasAny) return null;
+          return { label, key, role, dashed: Boolean(dashed), valText };
+        }
+
+        const cpuTxt = fmtPct(latest.cpu_pct !== null ? latest.cpu_pct : m.cpu_pct, 1);
+        const memTxt = fmtPct(latest.mem_used_pct !== null ? latest.mem_used_pct : m.mem_used_pct, 1);
+        const gpuTxt = fmtPct(latest.gpu_util_pct !== null ? latest.gpu_util_pct : (g ? g.util_pct : null), 0);
+        const vramTxt = fmtPct(latest.gpu_vram_pct !== null ? latest.gpu_vram_pct : (g ? g.vram_pct : null), 1);
+        const tempVal = latest.gpu_temp_c !== null ? latest.gpu_temp_c : (g ? g.temp_c : null);
+
+        const memPair = fmtMemPair(m.mem_used_mb, m.mem_total_mb);
+        const memLabelText = memTxt !== null ? (memPair ? (memTxt + "% · " + memPair.replace(" GiB", "G")) : (memTxt + "%")) : "—";
+        const vramUsedStr = g ? fmtVramValue(g.vram_used_mb) : null;
+        const vramTotStr = g ? fmtVramTotal(g.vram_total_mb) : null;
+        const vramLabelText = vramTxt !== null
+          ? (vramUsedStr && vramTotStr ? (vramTxt + "% · " + vramUsedStr + "/" + vramTotStr) : (vramTxt + "%"))
+          : "—";
+
+        if (mode === "gpu") {
+          return {
+            title: "GPU / 显存 / 温度",
+            series: [
+              makeSeries("GPU 负载", "gpu_util_pct", "gpu", false, gpuTxt !== null ? (gpuTxt + "%") : "—"),
+              makeSeries("显存占比", "gpu_vram_pct", "accent", false, vramLabelText),
+              makeSeries("核心温度", "gpu_temp_c", "muted", true, tempVal !== null ? (Math.round(tempVal) + "°C") : "—")
+            ].filter(Boolean)
+          };
+        }
+        if (mode === "all") {
+          return {
+            title: "综合趋势",
+            series: [
+              makeSeries("CPU", "cpu_pct", "primary", false, cpuTxt !== null ? (cpuTxt + "%") : "—"),
+              makeSeries("内存", "mem_used_pct", "accent", false, memLabelText),
+              makeSeries("GPU", "gpu_util_pct", "gpu", false, gpuTxt !== null ? (gpuTxt + "%") : "—"),
+              makeSeries("显存", "gpu_vram_pct", "muted", true, vramLabelText)
+            ].filter(Boolean)
+          };
+        }
+        return {
+          title: "CPU / 内存",
+          series: [
+            makeSeries("CPU", "cpu_pct", "primary", false, cpuTxt !== null ? (cpuTxt + "%") : "—"),
+            makeSeries("内存", "mem_used_pct", "accent", false, memLabelText)
+          ].filter(Boolean)
         };
       }
 
-      async function loadAll() {
-        const [health, tailnet, devices, telemetry, recent] = await Promise.all([
-          api("/healthz"),
-          api("/api/v1/tailnet/status"),
-          api("/api/v1/devices"),
-          api("/api/v1/nodes/telemetry"),
-          api("/api/v1/metrics/recent"),
-        ]);
-        if (health.version) $("versionBadge").textContent = "v" + health.version;
-        $("protoBadge").textContent = health.tls_enabled ? "TLS 已启用" : "HTTP 内网直连";
-        $("protoBadge").className = "badge " + (health.tls_enabled ? "b-ok" : "b-info");
-        metricsCapacity = recent.capacity || 360;
-        metricPoints = recent.points || [];
-        renderMetrics();
-        renderTelemetryNodes(telemetry);
-        renderTailnet(tailnet);
-        renderDevices(devices);
-        connectSse();
+      function buildRealChartHtml(d, history, mode) {
+        if (d.status === "unconfigured" && history.length < 2) {
+          return `
+            <div class="empty-state">
+              <span style="color:var(--text-muted);">${ICONS.lock}</span>
+              <div class="empty-title">未配置遥测</div>
+              <div class="empty-sub">该设备尚未接入只读遥测采集源，无法绘制历史曲线。</div>
+            </div>
+          `;
+        }
+        if (history.length < 2) {
+          return `
+            <div class="empty-state">
+              <span style="color:var(--text-muted);">${ICONS.pulse}</span>
+              <div class="empty-title">采集点积累中</div>
+              <div class="empty-sub mono">当前已记录 ${history.length} 个采样点，至少需要 2 个点才能绘制实时趋势。</div>
+            </div>
+          `;
+        }
+
+        const spec = buildChartSeries(d, mode, history);
+        if (!spec.series || spec.series.length === 0) {
+          return `
+            <div class="empty-state">
+              <span style="color:var(--text-muted);">${ICONS.pulse}</span>
+              <div class="empty-title">暂无该维度有效采样</div>
+            </div>
+          `;
+        }
+
+        const W = 680, H = 204, padL = 38, padR = 12, padT = 14, padB = 26;
+        const plotW = W - padL - padR, plotH = H - padT - padB;
+        const maxY = 100;
+
+        const gridLines = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+          const y = padT + plotH * (1 - t);
+          return `
+            <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>
+            <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-secondary)" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">${Math.round(maxY * t)}</text>
+          `;
+        }).join("");
+
+        const tickCount = Math.min(5, history.length);
+        const xTicks = [];
+        for (let i = 0; i < tickCount; i++) {
+          const idx = Math.round((i * (history.length - 1)) / Math.max(1, tickCount - 1));
+          const x = padL + (plotW * idx) / (history.length - 1);
+          const lbl = fmtTsLabel(history[idx].ts) || ("#" + (idx + 1));
+          const anchor = i === 0 ? "start" : (i === tickCount - 1 ? "end" : "middle");
+          xTicks.push(`<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="${anchor}" fill="var(--text-secondary)" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">${esc(lbl)}</text>`);
+        }
+
+        const polylines = spec.series.map((s) => {
+          const coords = [];
+          for (let i = 0; i < history.length; i++) {
+            const raw = history[i][s.key];
+            if (typeof raw !== "number" || !Number.isFinite(raw)) continue;
+            const x = padL + (plotW * i) / (history.length - 1);
+            const clamped = Math.max(0, Math.min(maxY, raw));
+            const y = padT + plotH * (1 - clamped / maxY);
+            coords.push([x.toFixed(1), y.toFixed(1)]);
+          }
+          if (coords.length === 0) return "";
+          const stroke = s.role === "gpu"
+            ? "var(--gpu)"
+            : (s.role === "accent"
+              ? "var(--accent)"
+              : (s.role === "muted" ? "var(--text-secondary)" : "var(--chart-primary)"));
+          const dashAttr = s.dashed ? 'stroke-dasharray="4 3"' : "";
+          const last = coords[coords.length - 1];
+          const lineEl = coords.length >= 2
+            ? `<polyline points="${coords.map((c) => c[0] + "," + c[1]).join(" ")}" fill="none" stroke="${stroke}" stroke-width="1.5" ${dashAttr} stroke-linejoin="round" stroke-linecap="round"/>`
+            : "";
+          return `${lineEl}<circle cx="${last[0]}" cy="${last[1]}" r="3" fill="${stroke}"/>`;
+        }).join("");
+
+        const legendHtml = `
+          <div class="chart-legend mono">
+            ${spec.series.map((s) => {
+              const color = s.role === "gpu"
+                ? "var(--gpu)"
+                : (s.role === "accent"
+                  ? "var(--accent)"
+                  : (s.role === "muted" ? "var(--text-secondary)" : "var(--chart-primary)"));
+              return `
+                <span class="legend-chip">
+                  <span class="legend-swatch ${s.dashed ? "is-dashed" : ""}" style="${s.dashed ? "" : ("background:" + color + ";")}"></span>
+                  <span>${esc(s.label)}</span>
+                  <strong style="color:var(--text-primary);font-weight:600;">${esc(s.valText || "")}</strong>
+                </span>
+              `;
+            }).join("")}
+          </div>
+        `;
+
+        return `${legendHtml}<svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(spec.title)}">${gridLines}${polylines}${xTicks.join("")}</svg>`;
       }
 
-      $("hostSelect").addEventListener("change", (e) => {
-        selectedNodeId = e.target.value;
-        renderSelectedNode();
-      });
+      /* ====================================================================
+         View 1: Overview
+         ==================================================================== */
+      function renderDeviceMetricBoxes(d) {
+        const m = d.metrics || {};
+        const cpuPct = fmtNum(m.cpu_pct, 1);
+        const cpuDetail = fmtCpuDetail(m);
+        const cpuBox = cpuPct !== null
+          ? `
+            <div class="metric-box">
+              <div class="metric-top">
+                <span class="metric-name">CPU</span>
+                <span class="metric-val mono">${esc(fmtPct(cpuPct, 1))}%</span>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, Math.min(100, cpuPct))}%"></div></div>
+              <div class="metric-sub mono">${esc(cpuDetail || "—")}</div>
+            </div>`
+          : `
+            <div class="metric-box">
+              <div class="metric-top">
+                <span class="metric-name">CPU</span>
+                <span class="metric-val mono" style="color:var(--text-muted);">—</span>
+              </div>
+              <div class="bar-track"></div>
+              <div class="metric-sub mono">${esc(cpuDetail || (d.status === "unreachable" ? "不可达" : "待采集"))}</div>
+            </div>`;
 
-      $("refreshBtn").addEventListener("click", async () => {
+        const memPct = fmtNum(m.mem_used_pct, 1);
+        const memPair = fmtMemPair(m.mem_used_mb, m.mem_total_mb);
+        const memBox = memPct !== null
+          ? `
+            <div class="metric-box">
+              <div class="metric-top">
+                <span class="metric-name">内存</span>
+                <span class="metric-val mono">${esc(fmtPct(memPct, 1))}%</span>
+              </div>
+              <div class="bar-track"><div class="bar-fill is-accent" style="width:${Math.max(2, Math.min(100, memPct))}%"></div></div>
+              <div class="metric-sub mono">${esc(memPair || "—")}</div>
+            </div>`
+          : `
+            <div class="metric-box">
+              <div class="metric-top">
+                <span class="metric-name">内存</span>
+                <span class="metric-val mono" style="color:var(--text-muted);">—</span>
+              </div>
+              <div class="bar-track"></div>
+              <div class="metric-sub mono">${esc(d.status === "unreachable" ? "不可达" : "待采集")}</div>
+            </div>`;
+
+        if (!deviceHasGpu(d)) {
+          return `<div class="dev-card-metrics">${cpuBox}${memBox}</div>`;
+        }
+
+        const g = m.gpu || {};
+        const gpuModelText = g.model || d.gpu_model || "GPU";
+        const gpuUtil = fmtNum(g.util_pct, 0);
+        const gpuTemp = fmtNum(g.temp_c, 0);
+        const vramUsedStr = fmtVramValue(g.vram_used_mb);
+        const vramTotStr = fmtVramTotal(g.vram_total_mb);
+        const hasGpuLive = gpuUtil !== null || vramUsedStr !== null || gpuTemp !== null;
+
+        const vramSub = (vramUsedStr || vramTotStr)
+          ? ("显存 " + (vramUsedStr || "—") + (vramTotStr ? (" / " + vramTotStr) : ""))
+          : (shortGpuLabel(gpuModelText) || "—");
+
+        const gpuBox = hasGpuLive
+          ? `
+            <div class="metric-box">
+              <div class="metric-top">
+                <span class="metric-name">${gpuTemp !== null ? ("GPU · " + gpuTemp + "°C") : "GPU"}</span>
+                <span class="metric-val mono">${gpuUtil !== null ? (gpuUtil + "%") : "—"}</span>
+              </div>
+              <div class="bar-track">${gpuUtil !== null ? `<div class="bar-fill is-gpu" style="width:${Math.max(2, Math.min(100, gpuUtil))}%"></div>` : ""}</div>
+              <div class="metric-sub mono">${esc(vramSub)}</div>
+            </div>`
+          : `
+            <div class="metric-box">
+              <div class="metric-top">
+                <span class="metric-name">GPU</span>
+                <span class="metric-val mono" style="color:var(--text-muted);">—</span>
+              </div>
+              <div class="bar-track"></div>
+              <div class="metric-sub mono">${esc(shortGpuLabel(gpuModelText))}${vramTotStr ? (" · " + vramTotStr) : ""}</div>
+            </div>`;
+
+        return `<div class="dev-card-metrics has-gpu">${cpuBox}${memBox}${gpuBox}</div>`;
+      }
+
+      function renderOverview() {
+        const devices = getMergedDevices();
+        const onlineCount = devices.filter((d) => getDeviceVisualStatus(d) === "online").length;
+        const unreachableCount = devices.filter((d) => d.status === "unreachable").length;
+        const unconfiguredCount = devices.filter((d) => d.status === "unconfigured").length;
+        const gpuCount = devices.filter(deviceHasGpu).length;
+        const powerControlledCount = devices.filter((d) => deviceCanWol(d) || deviceCanShutdown(d)).length;
+
+        const tnNodes = buildTailnetNodes();
+        const tnOnlineNodes = tnNodes.filter((n) => n.online);
+
+        const bannerHtml = state.globalError
+          ? `<div class="banner is-danger">${esc(state.globalError)}</div>`
+          : (state.warnings.length > 0 ? `<div class="banner">${esc(state.warnings[0])}</div>` : "");
+
+        const cards = devices.length > 0 ? devices.map((d) => {
+          const vs = getDeviceVisualStatus(d);
+          const dotCls = statusDotClass(vs);
+          const badge = collectorBadge(d);
+          const canWol = deviceCanWol(d);
+          const canShutdown = deviceCanShutdown(d);
+          const wolBusy = Boolean(state.wolBusy[d.device_id]);
+          const wolSent = Boolean(state.wolSent[d.device_id]);
+          const shutBusy = Boolean(state.shutdownBusy[d.device_id]);
+          const shutSent = Boolean(state.shutdownSent[d.device_id]);
+          const pingInfo = resolvePingResult(d);
+          const m = d.metrics || {};
+          const g = m.gpu || null;
+
+          const powerBtns = [
+            canWol ? `<button type="button" class="btn btn-sm ${wolSent ? "btn-sent" : "btn-accent"}" data-action="wol" data-device="${esc(d.device_id)}" data-stop="1" ${wolBusy ? "disabled" : ""}>${ICONS.bolt}<span>${wolBusy ? "发送中" : (wolSent ? "已唤醒" : "唤醒")}</span></button>` : "",
+            canShutdown ? `<button type="button" class="btn btn-sm ${shutSent ? "btn-sent" : "btn-danger-ghost"}" data-action="shutdown-ask" data-device="${esc(d.device_id)}" data-stop="1" ${shutBusy ? "disabled" : ""}>${ICONS.power}<span>${shutBusy ? "发送中" : (shutSent ? "已发送" : "关机")}</span></button>` : ""
+          ].join("");
+
+          const gpuTag = deviceHasGpu(d)
+            ? `<span class="badge badge-gpu mono">${esc(shortGpuLabel(g && g.model ? g.model : d.gpu_model))}</span>`
+            : "";
+
+          const metaBits = [];
+          if (pingInfo && pingInfo.reachable && pingInfo.avg_ms !== null) {
+            metaBits.push(`<span>${Number(pingInfo.avg_ms).toFixed(1)} ms</span>`);
+          } else if (pingInfo && !pingInfo.reachable) {
+            metaBits.push(`<span style="color:var(--danger-text);">不可达</span>`);
+          }
+          if (g && typeof g.power_w === "number" && Number.isFinite(g.power_w)) {
+            metaBits.push(`<span>${Math.round(g.power_w)} W</span>`);
+          } else if (typeof m.temp_c === "number" && Number.isFinite(m.temp_c)) {
+            metaBits.push(`<span>${Math.round(m.temp_c)}°C</span>`);
+          } else if (d.os_name) {
+            metaBits.push(`<span>${esc(d.os_name)}</span>`);
+          }
+
+          return `
+            <article class="dev-card" data-open-device="${esc(d.device_id)}" role="button" tabindex="0" aria-label="查看 ${esc(d.device_id)} 详情">
+              <div class="dev-card-head">
+                <div class="dev-card-id">
+                  <div class="dev-card-title-row">
+                    <span class="dot ${dotCls}" aria-hidden="true"></span>
+                    <span class="dev-card-name mono">${esc(d.device_id)}</span>
+                    <span class="badge badge-role">${esc(roleLabel(d.role))}</span>
+                    ${gpuTag}
+                  </div>
+                  <div class="dev-card-ips mono">
+                    <span>${esc(d.ip || "—")}</span>
+                    <span style="color:var(--text-muted);">/</span>
+                    <span>${esc(d.tailnet_ip || "—")}</span>
+                  </div>
+                </div>
+                <span class="badge ${badge.cls}">${esc(badge.label)}</span>
+              </div>
+
+              ${renderDeviceMetricBoxes(d)}
+
+              <div class="dev-card-foot">
+                <div class="dev-card-meta mono">
+                  ${metaBits.join('<span style="color:var(--text-muted);">·</span>')}
+                </div>
+                <div class="dev-card-actions">
+                  ${powerBtns}
+                  <button type="button" class="btn btn-sm" data-open-device="${esc(d.device_id)}" data-stop="1"><span>详情</span>${ICONS.chevron}</button>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join("") : `
+          <div class="surface" style="grid-column:1 / -1;">
+            <div class="empty-state">
+              <div class="empty-title">${state.loading ? "正在加载设备列表..." : "暂无核心设备数据"}</div>
+            </div>
+          </div>
+        `;
+
+        const tailnetStripContent = state.tailnet.available
+          ? (tnOnlineNodes.length > 0
+            ? `<div class="tailnet-strip">${tnOnlineNodes.map((n) => {
+                const pingInfo = state.pingMap[n.ip] || state.pingMap[n.name];
+                const msText = pingInfo && pingInfo.reachable && pingInfo.avg_ms !== null
+                  ? (Number(pingInfo.avg_ms).toFixed(1) + "ms")
+                  : "";
+                return `
+                  <div class="tn-chip ${n.coreId ? "is-clickable" : ""}" ${n.coreId ? `data-open-device="${esc(n.coreId)}"` : ""}>
+                    <div class="tn-left">
+                      <span class="dot dot-ok" aria-hidden="true"></span>
+                      <span class="tn-name mono">${esc(n.name)}</span>
+                    </div>
+                    <div class="tn-right mono">
+                      ${linkBadgeHtml(n)}
+                      ${msText ? `<span>${esc(msText)}</span>` : ""}
+                    </div>
+                  </div>
+                `;
+              }).join("")}</div>`
+            : `<div class="empty-state" style="padding:22px;"><div class="empty-sub">当前无在线 Tailnet 节点</div></div>`)
+          : `<div class="empty-state" style="padding:22px;"><div class="empty-sub">${esc(state.tailnet.error || "Tailnet 状态暂不可用")}</div></div>`;
+
+        return `
+          <div class="page-head">
+            <h1 class="page-title">设备总览</h1>
+            <div class="head-right">
+              <span class="legend-item"><span class="dot dot-ok" aria-hidden="true"></span>在线 ${onlineCount}</span>
+              ${unreachableCount > 0 ? `<span class="legend-item"><span class="dot dot-err" aria-hidden="true"></span>不可达 ${unreachableCount}</span>` : ""}
+              ${unconfiguredCount > 0 ? `<span class="legend-item"><span class="dot dot-warn" aria-hidden="true"></span>未配置 ${unconfiguredCount}</span>` : ""}
+            </div>
+          </div>
+
+          ${bannerHtml}
+
+          <section class="kpi-strip" aria-label="关键指标">
+            <div class="kpi-cell">
+              <span class="kpi-label">核心设备</span>
+              <span class="kpi-value mono">${onlineCount}<span class="kpi-denom">/ ${devices.length}</span></span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">Tailnet</span>
+              <span class="kpi-value mono">${state.tailnet.available ? tnOnlineNodes.length : "—"}<span class="kpi-denom">${state.tailnet.available ? ("/ " + tnNodes.length) : ""}</span></span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">GPU 节点</span>
+              <span class="kpi-value mono">${gpuCount}<span class="kpi-denom">/ ${devices.length}</span></span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">电源受控</span>
+              <span class="kpi-value mono">${powerControlledCount}</span>
+            </div>
+          </section>
+
+          <section aria-label="核心设备列表" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="section-head">
+              <span class="section-title">核心设备<span class="section-count mono">${devices.length}</span></span>
+            </div>
+            <div class="device-grid">${cards}</div>
+          </section>
+
+          <section class="surface" aria-label="Tailnet 在线链路">
+            <div class="surface-head">
+              <span class="section-title">Tailnet 在线<span class="section-count mono">${state.tailnet.available ? (tnOnlineNodes.length + " / " + tnNodes.length) : "不可用"}</span></span>
+              <button type="button" class="btn btn-sm" data-nav="tailnet">全部节点</button>
+            </div>
+            ${tailnetStripContent}
+          </section>
+        `;
+      }
+
+      /* ====================================================================
+         View 2: Device Detail
+         ==================================================================== */
+      function renderSysPanel(d) {
+        const m = d.metrics || {};
+        const cpuPct = fmtNum(m.cpu_pct, 1);
+        const cpuDetail = fmtCpuDetail(m);
+        const memPct = fmtNum(m.mem_used_pct, 1);
+        const memPair = fmtMemPair(m.mem_used_mb, m.mem_total_mb);
+
+        return `
+          <section class="surface" aria-label="CPU 与内存实时数据">
+            <div class="surface-head">
+              <span class="section-title">CPU / 内存</span>
+              <span class="section-count mono">${esc(cpuDetail || d.os_name || d.mode || "")}</span>
+            </div>
+            <div class="sys-res-grid">
+              <div class="sys-res-cell">
+                <span class="kpi-label">CPU 占用</span>
+                <div class="gpu-val mono">
+                  ${cpuPct !== null ? `${esc(fmtPct(cpuPct, 1))}<span class="gpu-unit">%${cpuDetail ? (" · " + esc(cpuDetail)) : ""}</span>` : `<span style="color:var(--text-muted);">—</span>`}
+                </div>
+                <div class="bar-track">${cpuPct !== null ? `<div class="bar-fill" style="width:${Math.max(2, Math.min(100, cpuPct))}%"></div>` : ""}</div>
+              </div>
+              <div class="sys-res-cell">
+                <span class="kpi-label">内存占用</span>
+                <div class="gpu-val mono">
+                  ${memPct !== null ? `${esc(memPair || (fmtPct(memPct, 1) + "%"))}<span class="gpu-unit">${memPair ? ("(" + esc(fmtPct(memPct, 1)) + "%)") : ""}</span>` : `<span style="color:var(--text-muted);">—</span>`}
+                </div>
+                <div class="bar-track">${memPct !== null ? `<div class="bar-fill is-accent" style="width:${Math.max(2, Math.min(100, memPct))}%"></div>` : ""}</div>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderGpuPanel(d) {
+        if (!deviceHasGpu(d)) return "";
+        const g = (d.metrics && d.metrics.gpu) ? d.metrics.gpu : {};
+        const modelLabel = g.model || d.gpu_model || "GPU";
+        const utilPct = fmtNum(g.util_pct, 0);
+        const vramUsedStr = fmtVramValue(g.vram_used_mb);
+        const vramTotStr = fmtVramTotal(g.vram_total_mb);
+        const vramPct = fmtNum(g.vram_pct, 1);
+        const tempC = fmtNum(g.temp_c, 0);
+        const powerW = fmtNum(g.power_w, 0);
+        const powerMaxW = fmtNum(g.power_max_w, 0);
+        const powerPct = (powerW !== null && powerMaxW && powerMaxW > 0)
+          ? Math.min(100, Math.round((powerW / powerMaxW) * 100))
+          : null;
+
+        return `
+          <section class="surface" aria-label="GPU 实时数据">
+            <div class="surface-head">
+              <span class="section-title">${ICONS.chip}<span>GPU</span></span>
+              <span class="badge badge-gpu mono">${esc(modelLabel)}</span>
+            </div>
+            <div class="gpu-grid">
+              <div class="gpu-cell">
+                <span class="kpi-label">核心负载</span>
+                <div class="gpu-val mono">${utilPct !== null ? `${utilPct}<span class="gpu-unit">%</span>` : `<span style="color:var(--text-muted);">—</span>`}</div>
+                <div class="bar-track">${utilPct !== null ? `<div class="bar-fill is-gpu" style="width:${Math.max(2, Math.min(100, utilPct))}%"></div>` : ""}</div>
+              </div>
+              <div class="gpu-cell">
+                <span class="kpi-label">显存占用</span>
+                <div class="gpu-val mono">${vramUsedStr !== null ? `${esc(vramUsedStr)}${vramTotStr ? `<span class="gpu-unit">/ ${esc(vramTotStr)}</span>` : ""}` : `<span style="color:var(--text-muted);">—</span>`}</div>
+                <div class="bar-track">${vramPct !== null ? `<div class="bar-fill is-accent" style="width:${Math.max(2, Math.min(100, vramPct))}%"></div>` : ""}</div>
+              </div>
+              <div class="gpu-cell">
+                <span class="kpi-label">核心温度</span>
+                <div class="gpu-val mono">${tempC !== null ? `${tempC}<span class="gpu-unit">°C</span>` : `<span style="color:var(--text-muted);">—</span>`}</div>
+                <div class="bar-track">${tempC !== null ? `<div class="bar-fill" style="width:${Math.min(100, Math.round((tempC / 90) * 100))}%"></div>` : ""}</div>
+              </div>
+              <div class="gpu-cell">
+                <span class="kpi-label">实时功耗</span>
+                <div class="gpu-val mono">${powerW !== null ? `${powerW}<span class="gpu-unit">${powerMaxW ? ("/ " + powerMaxW + " W") : "W"}</span>` : `<span style="color:var(--text-muted);">—</span>`}</div>
+                <div class="bar-track">${powerPct !== null ? `<div class="bar-fill is-ok" style="width:${Math.max(2, powerPct)}%"></div>` : ""}</div>
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      function renderProcessesSection(d) {
+        const procsRaw = Array.isArray(d.processes) ? d.processes : [];
+        const badge = collectorBadge(d);
+
+        if (procsRaw.length === 0) {
+          const hint = d.ssh_setup_hint || "";
+          const title = d.status === "unconfigured"
+            ? (d.mode === "ssh_readonly" ? "SSH 免密未配置" : "未配置进程采集")
+            : (d.status === "unreachable" ? "无法获取进程列表" : "当前暂无进程数据");
+          return `
+            <section class="surface">
+              <div class="surface-head">
+                <span class="section-title">高占用进程</span>
+                <span class="badge ${badge.cls}">${esc(badge.label)}</span>
+              </div>
+              <div class="empty-state">
+                <span style="color:var(--text-muted);">${ICONS.lock}</span>
+                <div class="empty-title">${esc(title)}</div>
+                ${d.error ? `<div class="empty-sub">${esc(d.error)}</div>` : ""}
+                ${hint ? `
+                  <button type="button" class="code-copy-btn mono" data-copy="${esc(hint)}" title="点击复制">
+                    <code>${esc(hint)}</code>
+                    ${ICONS.copy}
+                  </button>
+                ` : ""}
+              </div>
+            </section>
+          `;
+        }
+
+        const totalMemMb = (d.metrics && typeof d.metrics.mem_total_mb === "number" && d.metrics.mem_total_mb > 0)
+          ? d.metrics.mem_total_mb
+          : null;
+
+        const procs = procsRaw.map((p) => {
+          const rssMb = typeof p.rss_mb === "number" && Number.isFinite(p.rss_mb) ? p.rss_mb : 0;
+          const memPct = (typeof p.mem_pct === "number" && Number.isFinite(p.mem_pct))
+            ? p.mem_pct
+            : (totalMemMb ? ((rssMb / totalMemMb) * 100) : 0);
+          const hasCpu = typeof p.cpu_pct === "number" && Number.isFinite(p.cpu_pct);
+          return {
+            pid: p.pid,
+            name: p.name || ("pid-" + p.pid),
+            cpu: hasCpu ? p.cpu_pct : null,
+            memPct: memPct,
+            rssMb: rssMb,
+            memText: fmtProcRss(rssMb)
+          };
+        });
+
+        const anyCpu = procs.some((p) => p.cpu !== null);
+        const sortKey = state.procSortTouched ? state.procSort : (anyCpu ? "cpu" : "mem");
+
+        const sorted = procs.slice().sort((a, b) => {
+          if (sortKey === "cpu") {
+            const diff = (b.cpu !== null ? b.cpu : -1) - (a.cpu !== null ? a.cpu : -1);
+            if (diff !== 0) return diff;
+          }
+          return b.rssMb - a.rssMb;
+        });
+
+        const maxVal = Math.max(
+          0.1,
+          ...sorted.map((p) => sortKey === "cpu" ? (p.cpu !== null ? p.cpu : 0) : p.rssMb)
+        );
+        const top3 = sorted.slice(0, 3);
+
+        const spotlightHtml = top3.map((p, idx) => {
+          const val = sortKey === "cpu" ? (p.cpu !== null ? p.cpu : 0) : p.rssMb;
+          const pctWidth = Math.max(6, Math.min(100, Math.round((val / maxVal) * 100)));
+          const primaryText = sortKey === "cpu"
+            ? (p.cpu !== null ? (p.cpu.toFixed(1) + "%") : "—")
+            : p.memText;
+          const secondaryText = sortKey === "cpu"
+            ? p.memText
+            : (p.cpu !== null ? ("CPU " + p.cpu.toFixed(1) + "%") : ("占 " + p.memPct.toFixed(1) + "%"));
+          return `
+            <div class="proc-spot ${idx === 0 ? "is-top1" : ""}">
+              <div class="proc-spot-head">
+                <span class="proc-rank mono">TOP ${idx + 1}</span>
+                <span class="badge mono">PID ${esc(p.pid)}</span>
+              </div>
+              <div class="proc-spot-name mono" title="${esc(p.name)}">${esc(p.name)}</div>
+              <div class="proc-spot-nums mono">
+                <span class="proc-primary-metric">${esc(primaryText)}</span>
+                <span style="color:var(--text-secondary);font-size:12px;">${esc(secondaryText)}</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill ${idx === 0 ? "is-accent" : ""}" style="width:${pctWidth}%"></div>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        const rowsHtml = sorted.map((p, idx) => {
+          const val = sortKey === "cpu" ? (p.cpu !== null ? p.cpu : 0) : p.rssMb;
+          const barW = Math.max(4, Math.min(100, Math.round((val / maxVal) * 100)));
+          const primaryVal = sortKey === "cpu"
+            ? (p.cpu !== null ? (p.cpu.toFixed(1) + "%") : "—")
+            : p.memText;
+          const subVal = sortKey === "cpu"
+            ? p.memText
+            : (p.cpu !== null ? (p.cpu.toFixed(1) + "%") : (p.memPct.toFixed(1) + "%"));
+          return `
+            <div class="proc-row ${idx === 0 ? "is-peak" : ""}">
+              <div class="proc-col-rank mono" style="font-weight:700;color:${idx === 0 ? "var(--accent-text)" : "var(--text-secondary)"};">#${idx + 1}</div>
+              <div class="proc-col-name proc-name-cell mono">
+                <span class="proc-cmd" title="${esc(p.name)}">${esc(p.name)}</span>
+                <span style="font-size:12px;color:var(--text-muted);">${esc(p.pid)}</span>
+              </div>
+              <div class="proc-col-bar proc-bar-wrap">
+                <div class="bar-track"><div class="bar-fill ${idx === 0 ? "is-accent" : ""}" style="width:${barW}%"></div></div>
+              </div>
+              <div class="proc-col-primary proc-right mono" style="font-weight:${idx === 0 ? 700 : 600};color:${idx === 0 ? "var(--accent-text)" : "var(--text-primary)"};">${esc(primaryVal)}</div>
+              <div class="proc-col-sub proc-right mono" style="color:var(--text-secondary);">${esc(subVal)}</div>
+            </div>
+          `;
+        }).join("");
+
+        return `
+          <section class="surface" aria-label="高占用进程">
+            <div class="surface-head">
+              <span class="section-title">高占用进程<span class="section-count mono">${sorted.length}</span></span>
+              <div class="segmented" role="group" aria-label="进程排序">
+                <button type="button" class="seg-btn ${sortKey === "cpu" ? "is-active" : ""}" data-proc-sort="cpu">按 CPU</button>
+                <button type="button" class="seg-btn ${sortKey === "mem" ? "is-active" : ""}" data-proc-sort="mem">按内存</button>
+              </div>
+            </div>
+
+            <div class="proc-spotlight-grid">${spotlightHtml}</div>
+
+            <div class="proc-list">
+              <div class="proc-row is-head">
+                <div>排名</div>
+                <div>进程 / PID</div>
+                <div>相对占比</div>
+                <div class="proc-right">${sortKey === "cpu" ? "CPU" : "内存"}</div>
+                <div class="proc-right">${sortKey === "cpu" ? "内存" : "CPU / 占比"}</div>
+              </div>
+              ${rowsHtml}
+            </div>
+          </section>
+        `;
+      }
+
+      function renderDetail() {
+        const devices = getMergedDevices();
+        if (devices.length === 0) {
+          return `
+            <div class="page-head">
+              <div class="page-title">
+                <button type="button" class="crumb-btn" data-nav="overview">${ICONS.back}<span>总览</span></button>
+              </div>
+            </div>
+            <div class="surface"><div class="empty-state"><div class="empty-title">${state.loading ? "正在加载..." : "未找到设备"}</div></div></div>
+          `;
+        }
+
+        const base = devices.find((x) => x.device_id === state.activeDeviceId) || devices[0];
+        if (state.activeDeviceId !== base.device_id) {
+          state.activeDeviceId = base.device_id;
+        }
+        const detail = state.detailCache[base.device_id];
+        const d = detail ? Object.assign({}, base, detail, {
+          capabilities: Array.isArray(detail.capabilities) && detail.capabilities.length > 0 ? detail.capabilities : base.capabilities,
+          shutdown_mode: detail.shutdown_mode || base.shutdown_mode
+        }) : base;
+
+        const vs = getDeviceVisualStatus(d);
+        const badge = collectorBadge(d);
+        const canWol = deviceCanWol(d);
+        const canShutdown = deviceCanShutdown(d);
+        const wolBusy = Boolean(state.wolBusy[d.device_id]);
+        const wolSent = Boolean(state.wolSent[d.device_id]);
+        const shutBusy = Boolean(state.shutdownBusy[d.device_id]);
+        const shutSent = Boolean(state.shutdownSent[d.device_id]);
+        const pingTarget = resolvePingTarget(d);
+        const pingInfo = resolvePingResult(d);
+        const pingBusy = Boolean(state.pingBusy[pingTarget]);
+
+        const history = buildDeviceHistory(d);
+        const modes = getAvailableChartModes(d, history);
+        const activeMode = modes.includes(state.chartMode) ? state.chartMode : modes[0];
+        const chartTitleMap = { all: "综合趋势", gpu: "GPU / 显存 / 温度", sys: "CPU / 内存" };
+
+        const modeSwitch = modes.length > 1
+          ? `<div class="segmented">
+              ${modes.includes("all") ? `<button type="button" class="seg-btn ${activeMode === "all" ? "is-active" : ""}" data-chart-mode="all" style="height:24px;padding:0 8px;">综合</button>` : ""}
+              ${modes.includes("gpu") ? `<button type="button" class="seg-btn ${activeMode === "gpu" ? "is-active" : ""}" data-chart-mode="gpu" style="height:24px;padding:0 8px;">GPU</button>` : ""}
+              ${modes.includes("sys") ? `<button type="button" class="seg-btn ${activeMode === "sys" ? "is-active" : ""}" data-chart-mode="sys" style="height:24px;padding:0 8px;">CPU</button>` : ""}
+            </div>`
+          : "";
+
+        const m = d.metrics || {};
+        const specs = [
+          ["LAN IP", d.ip || "—"],
+          ["Tailnet IP", d.tailnet_ip || "—"],
+          ["MAC", d.mac || "—"],
+          ["系统", d.os_name || "—"],
+          ["硬件", d.hardware || "—"],
+          ["负载", fmtLoad(m)],
+          ["运行时长", fmtUptime(m.uptime_sec)]
+        ];
+
+        return `
+          <div class="page-head">
+            <div class="page-title">
+              <button type="button" class="crumb-btn" data-nav="overview">${ICONS.back}<span>总览</span></button>
+              <span class="crumb-sep">/</span>
+              <span class="mono">${esc(d.device_id)}</span>
+            </div>
+            <div class="head-right">
+              ${pingInfo && pingInfo.reachable && pingInfo.avg_ms !== null
+                ? `<span class="badge mono">${Number(pingInfo.avg_ms).toFixed(1)} ms</span>`
+                : ""}
+              <button type="button" class="btn btn-sm" data-action="ping-device" data-device="${esc(d.device_id)}" ${(!pingTarget || pingBusy) ? "disabled" : ""}>${ICONS.ping}<span>${pingBusy ? "探测中" : "Ping"}</span></button>
+              ${canWol ? `<button type="button" class="btn btn-sm ${wolSent ? "btn-sent" : "btn-accent"}" data-action="wol" data-device="${esc(d.device_id)}" ${wolBusy ? "disabled" : ""}>${ICONS.bolt}<span>${wolBusy ? "发送中" : (wolSent ? "已唤醒" : "唤醒")}</span></button>` : ""}
+              ${canShutdown ? `<button type="button" class="btn btn-sm ${shutSent ? "btn-sent" : "btn-danger-ghost"}" data-action="shutdown-ask" data-device="${esc(d.device_id)}" ${shutBusy ? "disabled" : ""}>${ICONS.power}<span>${shutBusy ? "发送中" : (shutSent ? "已发送" : "关机")}</span></button>` : ""}
+            </div>
+          </div>
+
+          <section class="detail-hero">
+            <div class="detail-id-group">
+              <span class="dot ${statusDotClass(vs)}" aria-hidden="true"></span>
+              <span class="mono" style="font-size:17px;font-weight:700;">${esc(d.device_id)}</span>
+              <span class="badge badge-role">${esc(roleLabel(d.role))}</span>
+              ${deviceHasGpu(d) ? `<span class="badge badge-gpu mono">${esc(shortGpuLabel((m.gpu && m.gpu.model) ? m.gpu.model : d.gpu_model))}</span>` : ""}
+              <span class="badge ${badge.cls}">${esc(badge.label)}</span>
+            </div>
+            <div class="dev-card-ips mono">
+              <span>${esc(d.ip || "—")}</span>
+              <span style="color:var(--text-muted);">/</span>
+              <span>${esc(d.tailnet_ip || "—")}</span>
+            </div>
+          </section>
+
+          ${d.error && d.status === "unreachable" ? `<div class="banner is-danger">${esc(d.error)}</div>` : ""}
+
+          ${renderSysPanel(d)}
+
+          ${renderGpuPanel(d)}
+
+          <section class="detail-grid">
+            <div class="surface">
+              <div class="surface-head">
+                <span class="section-title">${esc(chartTitleMap[activeMode] || "资源趋势")}<span class="section-count mono">${history.length} 点</span></span>
+                <div class="chart-controls">
+                  ${modeSwitch}
+                </div>
+              </div>
+              <div class="chart-body">${buildRealChartHtml(d, history, activeMode)}</div>
+            </div>
+
+            <div class="surface">
+              <div class="surface-head">
+                <span class="section-title">规格</span>
+                <span class="section-count mono">${esc(d.device_id)}</span>
+              </div>
+              <div class="kv-list">
+                ${specs.map(([k, v]) => `
+                  <div class="kv-row">
+                    <span class="kv-key">${esc(k)}</span>
+                    <span class="kv-val mono" title="${esc(v)}">${esc(v)}</span>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          </section>
+
+          ${renderProcessesSection(d)}
+        `;
+      }
+
+      /* ====================================================================
+         View 3: Tailnet Nodes
+         ==================================================================== */
+      function renderTailnet() {
+        const allNodes = buildTailnetNodes();
+        const onlineCount = allNodes.filter((n) => n.online).length;
+        const offlineCount = allNodes.length - onlineCount;
+        const filtered = allNodes.filter((n) => {
+          if (state.tailnetFilter === "online") return n.online;
+          if (state.tailnetFilter === "offline") return !n.online;
+          return true;
+        });
+
+        const bodyHtml = !state.tailnet.available
+          ? `<div class="empty-state"><div class="empty-title">Tailnet 状态不可用</div><div class="empty-sub">${esc(state.tailnet.error || "未能读取本机 tailscale status")}</div></div>`
+          : (filtered.length > 0
+            ? `<div class="tn-list">
+                <div class="tn-row is-head">
+                  <div>节点</div>
+                  <div>Tailnet IP</div>
+                  <div>链路</div>
+                  <div>延迟</div>
+                  <div style="text-align:right;">操作</div>
+                </div>
+                ${filtered.map((n) => {
+                  const target = n.ip || n.name;
+                  const busy = Boolean(state.pingBusy[target]);
+                  const pingInfo = state.pingMap[n.ip] || state.pingMap[n.name];
+                  const msDisplay = pingInfo
+                    ? (pingInfo.reachable && pingInfo.avg_ms !== null ? (Number(pingInfo.avg_ms).toFixed(1) + " ms") : "不可达")
+                    : "—";
+                  const msColor = !n.online
+                    ? "var(--text-muted)"
+                    : (pingInfo && !pingInfo.reachable ? "var(--danger-text)" : "var(--text-primary)");
+                  return `
+                    <div class="tn-row ${n.coreId ? "is-clickable" : ""}" ${n.coreId ? `data-open-device="${esc(n.coreId)}"` : ""}>
+                      <div class="tn-left">
+                        <span class="dot ${n.online ? "dot-ok" : "dot-off"}" aria-hidden="true"></span>
+                        <span class="tn-name mono" style="font-weight:600;">${esc(n.name)}</span>
+                        ${n.coreId ? `<span class="badge badge-role">核心</span>` : ""}
+                      </div>
+                      <div class="tn-col-ip mono">${esc(n.ip || "—")}</div>
+                      <div>${linkBadgeHtml(n)}</div>
+                      <div class="mono" style="color:${msColor};">${esc(msDisplay)}</div>
+                      <div class="tn-col-act">
+                        <button type="button" class="btn btn-sm" data-action="ping-node" data-target="${esc(target)}" data-label="${esc(n.name)}" data-stop="1" ${(!n.online || !target || busy) ? "disabled" : ""}>${busy ? "探测中" : "Ping"}</button>
+                      </div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>`
+            : `<div class="empty-state"><div class="empty-title">当前筛选无节点</div></div>`);
+
+        return `
+          <div class="page-head">
+            <h1 class="page-title">Tailnet</h1>
+            <div class="filter-pills" role="group" aria-label="节点筛选">
+              <button type="button" class="pill ${state.tailnetFilter === "all" ? "is-active" : ""}" data-tailnet-filter="all">全部 <span class="mono">${allNodes.length}</span></button>
+              <button type="button" class="pill ${state.tailnetFilter === "online" ? "is-active" : ""}" data-tailnet-filter="online">在线 <span class="mono">${onlineCount}</span></button>
+              <button type="button" class="pill ${state.tailnetFilter === "offline" ? "is-active" : ""}" data-tailnet-filter="offline">离线 <span class="mono">${offlineCount}</span></button>
+            </div>
+          </div>
+
+          <section class="surface">
+            <div class="surface-head">
+              <span class="section-title">组网节点<span class="section-count mono">${filtered.length}</span></span>
+              <span class="section-count mono">${state.tailnet.actual_version ? ("tailscale v" + esc(state.tailnet.actual_version)) : "100.64.0.0/10"}</span>
+            </div>
+            ${bodyHtml}
+          </section>
+        `;
+      }
+
+      /* ====================================================================
+         Orchestration & Real API Calls
+         ==================================================================== */
+      function renderMain() {
+        const main = document.getElementById("mainView");
+        if (state.view === "detail") {
+          main.innerHTML = renderDetail();
+        } else if (state.view === "tailnet") {
+          main.innerHTML = renderTailnet();
+        } else {
+          main.innerHTML = renderOverview();
+        }
+      }
+
+      function renderAll() {
+        syncThemeUi();
+        syncShellState();
+        syncTopbar();
+        renderNav();
+        renderMain();
+      }
+
+      async function fetchNodeDetail(deviceId) {
+        if (!deviceId) return;
+        state.detailLoading = true;
         try {
-          await loadAll();
-          showToast("状态已刷新", true);
+          const snap = await api("/api/v1/nodes/" + encodeURIComponent(deviceId) + "/telemetry");
+          state.detailCache[deviceId] = snap;
+        } catch (_err) {
+          // keep previous cache if transient error
+        } finally {
+          state.detailLoading = false;
+          if (state.view === "detail" && state.activeDeviceId === deviceId) {
+            renderMain();
+          }
+        }
+      }
+
+      async function fetchAllData(isManual) {
+        const btn = document.getElementById("refreshBtn");
+        if (isManual) {
+          state.refreshing = true;
+          btn.classList.add("is-spinning");
+        }
+        const results = await Promise.allSettled([
+          api("/api/v1/ui-config"),
+          api("/api/v1/devices"),
+          api("/api/v1/nodes/telemetry"),
+          api("/api/v1/tailnet/status"),
+          api("/api/v1/metrics/recent")
+        ]);
+
+        const warnings = [];
+        let anyOk = false;
+
+        if (results[0].status === "fulfilled") {
+          anyOk = true;
+          const cfg = results[0].value;
+          state.uiConfig = Object.assign({}, state.uiConfig, cfg);
+          startPolling();
+        }
+
+        if (results[1].status === "fulfilled") {
+          anyOk = true;
+          const devData = results[1].value;
+          state.devicesMeta = Array.isArray(devData.devices) ? devData.devices : [];
+          if (Array.isArray(devData.warnings)) warnings.push(...devData.warnings);
+        }
+
+        if (results[2].status === "fulfilled") {
+          anyOk = true;
+          const telData = results[2].value;
+          state.nodes = Array.isArray(telData.nodes) ? telData.nodes : [];
+          if (Array.isArray(telData.warnings)) warnings.push(...telData.warnings);
+        } else {
+          warnings.push("遥测数据读取失败：" + results[2].reason.message);
+        }
+
+        if (results[3].status === "fulfilled") {
+          anyOk = true;
+          state.tailnet = results[3].value;
+        } else {
+          state.tailnet = { available: false, error: results[3].reason.message, peers: [], self: null };
+        }
+
+        if (results[4].status === "fulfilled") {
+          anyOk = true;
+          const mr = results[4].value;
+          state.metricsRecent = Array.isArray(mr.points) ? mr.points : [];
+        }
+
+        state.warnings = Array.from(new Set(warnings));
+        state.globalError = anyOk ? null : "无法连接到 lan-hub 后端服务";
+        state.loading = false;
+        state.lastUpdated = new Date();
+
+        if (!state.activeDeviceId) {
+          const merged = getMergedDevices();
+          if (merged.length > 0) state.activeDeviceId = merged[0].device_id;
+        }
+
+        renderAll();
+
+        if (state.view === "detail" && state.activeDeviceId) {
+          fetchNodeDetail(state.activeDeviceId);
+        }
+
+        if (isManual) {
+          state.refreshing = false;
+          btn.classList.remove("is-spinning");
+          if (anyOk) {
+            showToast("已刷新", false);
+          } else {
+            showToast("刷新失败：无法连接后端", true);
+          }
+        }
+      }
+
+      async function fetchTelemetryTick() {
+        pollTick += 1;
+        try {
+          const telData = await api("/api/v1/nodes/telemetry");
+          state.nodes = Array.isArray(telData.nodes) ? telData.nodes : [];
+          state.lastUpdated = new Date();
+          state.globalError = null;
+        } catch (_err) {
+          // keep current view on transient poll error
+        }
+        if (pollTick % 3 === 0) {
+          const extras = await Promise.allSettled([
+            api("/api/v1/devices"),
+            api("/api/v1/tailnet/status"),
+            api("/api/v1/metrics/recent")
+          ]);
+          if (extras[0].status === "fulfilled") {
+            state.devicesMeta = Array.isArray(extras[0].value.devices) ? extras[0].value.devices : [];
+          }
+          if (extras[1].status === "fulfilled") {
+            state.tailnet = extras[1].value;
+          }
+          if (extras[2].status === "fulfilled") {
+            state.metricsRecent = Array.isArray(extras[2].value.points) ? extras[2].value.points : [];
+          }
+        }
+        if (state.view === "detail" && state.activeDeviceId) {
+          await fetchNodeDetail(state.activeDeviceId);
+        } else {
+          renderMain();
+        }
+        syncTopbar();
+        renderNav();
+      }
+
+      function startPolling() {
+        const sec = Number(state.uiConfig.metrics_interval_sec);
+        const intervalMs = Math.max(5000, (Number.isFinite(sec) && sec > 0 ? sec : 10) * 1000);
+        if (pollTimer && pollIntervalMs === intervalMs) return;
+        if (pollTimer) window.clearInterval(pollTimer);
+        pollIntervalMs = intervalMs;
+        pollTimer = window.setInterval(fetchTelemetryTick, intervalMs);
+      }
+
+      async function triggerWol(deviceId) {
+        if (!deviceId || state.wolBusy[deviceId]) return;
+        state.wolBusy[deviceId] = true;
+        renderMain();
+        try {
+          const res = await api("/api/v1/devices/" + encodeURIComponent(deviceId) + "/wake", {
+            method: "POST"
+          });
+          if (state.wolSent[deviceId]) window.clearTimeout(state.wolSent[deviceId]);
+          state.wolSent[deviceId] = window.setTimeout(() => {
+            delete state.wolSent[deviceId];
+            renderMain();
+          }, 2600);
+          const extra = res.frames_sent ? (" · " + res.frames_sent + " 帧") : "";
+          showToast(deviceId + " · 已唤醒 (" + (res.method || "wol") + extra + ")", false);
         } catch (err) {
-          showToast(err.message, false);
+          showToast(deviceId + " · 唤醒失败：" + err.message, true);
+        } finally {
+          delete state.wolBusy[deviceId];
+          renderMain();
+        }
+      }
+
+      function openShutdownModal(deviceId) {
+        const d = getMergedDevices().find((x) => x.device_id === deviceId);
+        if (!d) return;
+        state.pendingShutdownId = deviceId;
+        document.getElementById("shutdownTargetName").textContent = d.device_id;
+        document.getElementById("shutdownTargetIp").textContent = d.ip || d.tailnet_ip || "—";
+        document.getElementById("shutdownTargetDot").className = "dot " + statusDotClass(getDeviceVisualStatus(d));
+        document.getElementById("shutdownModal").classList.add("is-open");
+      }
+
+      function closeShutdownModal() {
+        state.pendingShutdownId = null;
+        document.getElementById("shutdownModal").classList.remove("is-open");
+      }
+
+      async function executeShutdown() {
+        const deviceId = state.pendingShutdownId;
+        closeShutdownModal();
+        if (!deviceId || state.shutdownBusy[deviceId]) return;
+        state.shutdownBusy[deviceId] = true;
+        renderMain();
+        try {
+          const res = await api("/api/v1/devices/" + encodeURIComponent(deviceId) + "/shutdown", {
+            method: "POST",
+            body: JSON.stringify({ confirm: true })
+          });
+          if (state.shutdownSent[deviceId]) window.clearTimeout(state.shutdownSent[deviceId]);
+          state.shutdownSent[deviceId] = window.setTimeout(() => {
+            delete state.shutdownSent[deviceId];
+            renderMain();
+          }, 2800);
+          showToast(deviceId + " · 关机指令已发送 (" + (res.method || "ok") + ")", false);
+        } catch (err) {
+          showToast(deviceId + " · 关机失败：" + err.message, true);
+        } finally {
+          delete state.shutdownBusy[deviceId];
+          renderMain();
+        }
+      }
+
+      async function triggerPing(target, label, aliasKey) {
+        if (!target || state.pingBusy[target]) return;
+        state.pingBusy[target] = true;
+        renderMain();
+        try {
+          const res = await api("/api/v1/tailnet/ping", {
+            method: "POST",
+            body: JSON.stringify({ target: target, count: 3 })
+          });
+          state.pingMap[target] = res;
+          if (label) state.pingMap[label] = res;
+          if (aliasKey) state.pingMap[aliasKey] = res;
+          if (res.reachable && res.avg_ms !== null) {
+            showToast(label + " · " + Number(res.avg_ms).toFixed(1) + " ms (" + (res.path_type || "ok") + ")", false);
+          } else {
+            showToast(label + " · 不可达" + (res.error ? ("：" + res.error) : ""), true);
+          }
+        } catch (err) {
+          showToast(label + " · Ping 失败：" + err.message, true);
+        } finally {
+          delete state.pingBusy[target];
+          renderMain();
+        }
+      }
+
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(
+            () => showToast("已复制命令", false),
+            () => fallbackCopy(text)
+          );
+        } else {
+          fallbackCopy(text);
+        }
+      }
+
+      function fallbackCopy(text) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand("copy");
+          showToast("已复制命令", false);
+        } catch (_e) {
+          showToast("复制失败", true);
+        } finally {
+          ta.remove();
+        }
+      }
+
+      /* ====================================================================
+         Events
+         ==================================================================== */
+      document.addEventListener("click", (evt) => {
+        const t = evt.target;
+
+        if (t.closest("[data-modal-close]") || t.id === "shutdownModal") {
+          closeShutdownModal();
+          return;
+        }
+
+        if (t.id === "confirmShutdownBtn") {
+          executeShutdown();
+          return;
+        }
+
+        if (t.closest("[data-drawer-close]")) {
+          closeDrawer();
+          return;
+        }
+
+        if (t.closest("[data-rail-toggle]")) {
+          if (isMobileOrTablet()) {
+            state.drawerOpen = !state.drawerOpen;
+          } else {
+            state.railCollapsed = !state.railCollapsed;
+            persistPrefs();
+          }
+          syncShellState();
+          return;
+        }
+
+        const themeBtn = t.closest("[data-theme-btn]");
+        if (themeBtn) {
+          state.theme = themeBtn.getAttribute("data-theme-btn");
+          persistPrefs();
+          syncThemeUi();
+          return;
+        }
+
+        if (t.closest("#mobileThemeBtn")) {
+          state.theme = state.theme === "dark" ? "light" : "dark";
+          persistPrefs();
+          syncThemeUi();
+          return;
+        }
+
+        const navEl = t.closest("[data-nav]");
+        if (navEl) {
+          state.view = navEl.getAttribute("data-nav");
+          closeDrawer();
+          window.scrollTo({ top: 0, behavior: "instant" });
+          renderAll();
+          return;
+        }
+
+        const actEl = t.closest("[data-action]");
+        if (actEl) {
+          if (actEl.getAttribute("data-stop")) evt.stopPropagation();
+          const act = actEl.getAttribute("data-action");
+          if (act === "wol") {
+            triggerWol(actEl.getAttribute("data-device"));
+          } else if (act === "shutdown-ask") {
+            openShutdownModal(actEl.getAttribute("data-device"));
+          } else if (act === "ping-device") {
+            const devId = actEl.getAttribute("data-device");
+            const dev = getMergedDevices().find((x) => x.device_id === devId);
+            if (dev) {
+              const target = resolvePingTarget(dev);
+              triggerPing(target, dev.device_id, dev.tailnet_ip || dev.ip);
+            }
+          } else if (act === "ping-node") {
+            const target = actEl.getAttribute("data-target");
+            const label = actEl.getAttribute("data-label") || target;
+            triggerPing(target, label, null);
+          }
+          return;
+        }
+
+        const sortBtn = t.closest("[data-proc-sort]");
+        if (sortBtn) {
+          state.procSort = sortBtn.getAttribute("data-proc-sort");
+          state.procSortTouched = true;
+          renderMain();
+          return;
+        }
+
+        const modeBtn = t.closest("[data-chart-mode]");
+        if (modeBtn) {
+          state.chartMode = modeBtn.getAttribute("data-chart-mode");
+          renderMain();
+          return;
+        }
+
+        const tfBtn = t.closest("[data-tailnet-filter]");
+        if (tfBtn) {
+          state.tailnetFilter = tfBtn.getAttribute("data-tailnet-filter");
+          renderMain();
+          return;
+        }
+
+        const copyBtn = t.closest("[data-copy]");
+        if (copyBtn) {
+          copyText(copyBtn.getAttribute("data-copy"));
+          return;
+        }
+
+        const openDev = t.closest("[data-open-device]");
+        if (openDev) {
+          if (openDev.getAttribute("data-stop")) evt.stopPropagation();
+          const nextId = openDev.getAttribute("data-open-device");
+          state.activeDeviceId = nextId;
+          state.view = "detail";
+          state.procSortTouched = false;
+          closeDrawer();
+          window.scrollTo({ top: 0, behavior: "instant" });
+          renderAll();
+          fetchNodeDetail(nextId);
         }
       });
 
-      loadAll().catch((err) => showToast("初始化加载失败：" + err.message, false));
+      document.addEventListener("keydown", (evt) => {
+        if (evt.key === "Escape") {
+          closeDrawer();
+          closeShutdownModal();
+        }
+        if ((evt.key === "Enter" || evt.key === " ") && evt.target && evt.target.classList && evt.target.classList.contains("dev-card")) {
+          evt.preventDefault();
+          const nextId = evt.target.getAttribute("data-open-device");
+          if (nextId) {
+            state.activeDeviceId = nextId;
+            state.view = "detail";
+            state.procSortTouched = false;
+            window.scrollTo({ top: 0, behavior: "instant" });
+            renderAll();
+            fetchNodeDetail(nextId);
+          }
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        if (!isMobileOrTablet() && state.drawerOpen) {
+          state.drawerOpen = false;
+        }
+        syncShellState();
+      });
+
+      document.getElementById("refreshBtn").addEventListener("click", () => {
+        fetchAllData(true);
+      });
+
+      renderAll();
+      fetchAllData(false);
     })();
   </script>
 </body>

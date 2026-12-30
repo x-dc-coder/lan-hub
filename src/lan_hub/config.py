@@ -21,9 +21,15 @@ DEFAULT_INVENTORY_PATH = Path("/etc/lan-hub/inventory.json")
 DEFAULT_DEVICES_PATH = Path("/etc/lan-hub/devices.yaml")
 DEFAULT_DNSMASQ_LEASES_PATH = Path("/run/dnsmasq.leases")
 DEFAULT_UPSNAP_URL = "http://127.0.0.1:8090"
+DEFAULT_UPSNAP_PUBLIC_URL = "http://192.168.220.1:8090"
 DEFAULT_UPSNAP_WAKE_PATH_TEMPLATE = "/api/upsnap/wake/{upsnap_id}"
+DEFAULT_SUBNET_CIDR = "192.168.220.0/24"
 DEFAULT_WOL_BROADCAST_IP = "255.255.255.255"
+DEFAULT_WOL_REPEAT = 3
 DEFAULT_TAILSCALE_EXPECTED_VERSION = "1.106.6"
+
+_TAILNET_IPV4_NET = ipaddress.ip_network("100.64.0.0/10")
+_HOSTNAME_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789.-")
 
 # SD 卡零写放大约束：监控指标仅驻留内存 Ring Buffer
 DEFAULT_METRICS_RETENTION_SEC = 3600
@@ -125,6 +131,43 @@ def validate_ipv4_address(value: str, name: str) -> str:
     return cleaned
 
 
+def validate_internal_http_url(url: str, name: str = "LAN_HUB_UPSNAP_PUBLIC_URL") -> str:
+    """校验供浏览器跳转的内网/Tailnet/回环 http(s) URL（允许非回环内网地址，拒绝公网 IP）。"""
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ConfigError(f"{name} 必须是合法的 http/https URL，当前值：{url!r}")
+    host = parsed.hostname.strip().lower()
+    if host != "localhost":
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            if not host or host[0] in ".-" or not all(ch in _HOSTNAME_CHARS for ch in host):
+                raise ConfigError(f"{name} 主机名非法：{host!r}")
+        else:
+            is_tailnet = isinstance(addr, ipaddress.IPv4Address) and addr in _TAILNET_IPV4_NET
+            if not (addr.is_loopback or addr.is_private or addr.is_link_local or is_tailnet):
+                raise ConfigError(f"{name} 仅允许内网/Tailnet/回环地址，当前地址：{host!r}")
+    return cleaned.rstrip("/")
+
+
+def validate_subnet_cidr(cidr: str, name: str = "LAN_HUB_SUBNET_CIDR") -> str:
+    """校验合法 IPv4/IPv6 网段 CIDR。"""
+    cleaned = cidr.strip()
+    try:
+        net = ipaddress.ip_network(cleaned, strict=False)
+    except ValueError as exc:
+        raise ConfigError(f"{name} 必须是合法的 CIDR 网段，当前值：{cidr!r}") from exc
+    return str(net)
+
+
+def validate_wol_repeat(repeat: int, name: str = "LAN_HUB_WOL_REPEAT") -> int:
+    """校验 WOL 魔术包重复发送帧数（1..5）。"""
+    if not (1 <= repeat <= 5):
+        raise ConfigError(f"{name} 必须在 1..5 之间，当前值：{repeat}")
+    return repeat
+
+
 @dataclass(frozen=True, slots=True)
 class HubConfig:
     """lan-hub 运行配置（第一期纯内网 HTTP 免登录，零自研账号/口令）。"""
@@ -139,8 +182,11 @@ class HubConfig:
     devices_path: Path = DEFAULT_DEVICES_PATH
     dnsmasq_leases_path: Path = DEFAULT_DNSMASQ_LEASES_PATH
     upsnap_url: str = DEFAULT_UPSNAP_URL
+    upsnap_public_url: str = DEFAULT_UPSNAP_PUBLIC_URL
     upsnap_wake_path_template: str = DEFAULT_UPSNAP_WAKE_PATH_TEMPLATE
+    subnet_cidr: str = DEFAULT_SUBNET_CIDR
     wol_broadcast_ip: str = DEFAULT_WOL_BROADCAST_IP
+    wol_repeat: int = DEFAULT_WOL_REPEAT
     tailscale_expected_version: str = DEFAULT_TAILSCALE_EXPECTED_VERSION
     metrics_retention_sec: int = DEFAULT_METRICS_RETENTION_SEC
     metrics_interval_sec: int = DEFAULT_METRICS_INTERVAL_SEC
@@ -155,6 +201,7 @@ class HubConfig:
         cert_raw = env.get("LAN_HUB_TLS_CERT", "").strip()
         key_raw = env.get("LAN_HUB_TLS_KEY", "").strip()
         auth_raw = env["LAN_HUB_AUTH_MODE"] if "LAN_HUB_AUTH_MODE" in env else DEFAULT_AUTH_MODE
+        public_url_raw = env.get("LAN_HUB_UPSNAP_PUBLIC_URL", DEFAULT_UPSNAP_PUBLIC_URL).strip()
         return cls(
             host=env.get("LAN_HUB_HOST", DEFAULT_BIND_HOST).strip() or DEFAULT_BIND_HOST,
             port=_parse_int(env.get("LAN_HUB_PORT", str(DEFAULT_BIND_PORT)), "LAN_HUB_PORT"),
@@ -172,14 +219,20 @@ class HubConfig:
                 env.get("LAN_HUB_DNSMASQ_LEASES_PATH", str(DEFAULT_DNSMASQ_LEASES_PATH)).strip()
             ),
             upsnap_url=env.get("LAN_HUB_UPSNAP_URL", DEFAULT_UPSNAP_URL).strip(),
+            upsnap_public_url=public_url_raw.rstrip("/"),
             upsnap_wake_path_template=(
                 env.get(
                     "LAN_HUB_UPSNAP_WAKE_PATH_TEMPLATE",
                     DEFAULT_UPSNAP_WAKE_PATH_TEMPLATE,
                 ).strip()
             ),
+            subnet_cidr=env.get("LAN_HUB_SUBNET_CIDR", DEFAULT_SUBNET_CIDR).strip(),
             wol_broadcast_ip=(
                 env.get("LAN_HUB_WOL_BROADCAST_IP", DEFAULT_WOL_BROADCAST_IP).strip()
+            ),
+            wol_repeat=_parse_int(
+                env.get("LAN_HUB_WOL_REPEAT", str(DEFAULT_WOL_REPEAT)),
+                "LAN_HUB_WOL_REPEAT",
             ),
             tailscale_expected_version=(
                 env.get(
@@ -214,8 +267,11 @@ class HubConfig:
         validate_bind_port(self.port)
         validate_auth_mode(self.auth_mode)
         validate_loopback_url(self.upsnap_url)
+        validate_internal_http_url(self.upsnap_public_url)
         validate_wake_path_template(self.upsnap_wake_path_template)
+        validate_subnet_cidr(self.subnet_cidr)
         validate_ipv4_address(self.wol_broadcast_ip, "LAN_HUB_WOL_BROADCAST_IP")
+        validate_wol_repeat(self.wol_repeat)
         if self.metrics_interval_sec <= 0:
             raise ConfigError("LAN_HUB_METRICS_INTERVAL_SEC 必须大于 0")
         if self.metrics_retention_sec < self.metrics_interval_sec:

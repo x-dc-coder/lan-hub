@@ -40,6 +40,7 @@ devices.local.yaml
 *.log
 tmp/
 skills-output/
+design-demos/
 
 # 代码索引与编辑器/系统杂项
 .codegraph/

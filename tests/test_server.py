@@ -238,6 +238,12 @@ def test_offline_index_and_healthz_auth_mode_none(
     assert "https://" not in lowered
     assert "loginform" not in lowered
     assert "casdoor" in lowered
+    assert 'data-theme="light"' in body
+    assert 'data-theme="dark"' in body
+    assert 'id="shutdownModal"' in body
+    assert "/api/v1/ui-config" in body
+    assert "/shutdown" in body
+    assert '<circle cx="12" cy="12" r="3.4" fill="var(--accent)"/>' in body
 
     h_status, h_headers, h_body = _request(port, "GET", "/healthz")
     assert h_status == 200

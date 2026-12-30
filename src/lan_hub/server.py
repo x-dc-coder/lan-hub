@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import inspect
 import json
 import logging
 from pathlib import Path
@@ -15,9 +16,9 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from lan_hub.actions import ActionError, UpSnapClient
+from lan_hub.actions import ActionError, UpSnapClient, shutdown_device
 from lan_hub.config import HubConfig
-from lan_hub.devices import DeviceRecord, load_device_records
+from lan_hub.devices import DeviceRecord, load_device_records, normalize_shutdown_mode
 from lan_hub.metrics import HostMetricsCollector, RingBuffer, format_sse_event
 from lan_hub.tailnet import TailnetClient
 from lan_hub.telemetry import TelemetryCollector
@@ -274,6 +275,21 @@ class LanHubHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/v1/ui-config":
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "version": APP_VERSION,
+                    "subnet_cidr": state.config.subnet_cidr,
+                    "upsnap_public_url": state.config.upsnap_public_url,
+                    "wol_broadcast_ip": state.config.wol_broadcast_ip,
+                    "wol_repeat": state.config.wol_repeat,
+                    "auth_mode": state.config.auth_mode,
+                    "metrics_interval_sec": state.config.metrics_interval_sec,
+                },
+            )
+            return
+
         if path == "/api/v1/devices":
             records, lease_ok, warnings = state.load_devices()
             self._send_json(
@@ -343,6 +359,12 @@ class LanHubHandler(BaseHTTPRequestHandler):
             self._handle_wake(device_id)
             return
 
+        if path.startswith("/api/v1/devices/") and path.endswith("/shutdown"):
+            raw_id = path[len("/api/v1/devices/") : -len("/shutdown")].strip("/")
+            device_id = unquote(raw_id)
+            self._handle_shutdown(device_id)
+            return
+
         if path == "/api/v1/tailnet/ping":
             self._handle_tailnet_ping()
             return
@@ -357,10 +379,25 @@ class LanHubHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"未找到设备：{device_id}"})
             return
         try:
-            result = state.upsnap_client.wake_device(
-                device,
-                broadcast_ip=state.config.wol_broadcast_ip,
-            )
+            wake_fn = state.upsnap_client.wake_device
+            try:
+                params = inspect.signature(wake_fn).parameters.values()
+                supports_repeat = any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD or p.name == "repeat" for p in params
+                )
+            except (TypeError, ValueError):
+                supports_repeat = False
+            if supports_repeat:
+                result = wake_fn(
+                    device,
+                    broadcast_ip=state.config.wol_broadcast_ip,
+                    repeat=state.config.wol_repeat,
+                )
+            else:
+                result = wake_fn(
+                    device,
+                    broadcast_ip=state.config.wol_broadcast_ip,
+                )
         except ActionError as exc:
             state.audit(
                 "wake_failed",
@@ -373,6 +410,51 @@ class LanHubHandler(BaseHTTPRequestHandler):
 
         state.audit(
             "wake_succeeded",
+            device_id=device_id,
+            client_ip=client_ip,
+            method=result.get("method"),
+        )
+        self._send_json(HTTPStatus.OK, result)
+
+    def _handle_shutdown(self, device_id: str) -> None:
+        state = self.server.state
+        client_ip = self.client_address[0] if self.client_address else "unknown"
+        body = self._read_json_body()
+        if body is None or body.get("confirm") is not True:
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "关机操作必须提交 JSON {\"confirm\": true}"},
+            )
+            return
+        device = state.find_device(device_id)
+        if device is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"未找到设备：{device_id}"})
+            return
+        mode = normalize_shutdown_mode(device.shutdown_mode)
+        if "shutdown" not in device.capabilities or mode == "none":
+            self._send_json(
+                HTTPStatus.FORBIDDEN,
+                {"ok": False, "error": f"设备 {device_id} 未启用受控关机能力"},
+            )
+            return
+        try:
+            shutdown_fn = getattr(state.upsnap_client, "shutdown_device", None)
+            if callable(shutdown_fn):
+                result = shutdown_fn(device)
+            else:
+                result = shutdown_device(device, upsnap_base_url=state.config.upsnap_url)
+        except ActionError as exc:
+            state.audit(
+                "shutdown_failed",
+                device_id=device_id,
+                client_ip=client_ip,
+                error=str(exc),
+            )
+            self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": str(exc)})
+            return
+
+        state.audit(
+            "shutdown_succeeded",
             device_id=device_id,
             client_ip=client_ip,
             method=result.get("method"),
@@ -508,6 +590,12 @@ class LanHubService:
                 self.state.record_sample()
             except Exception as exc:  # noqa: BLE001
                 self.state.logger.error(f"metrics_sampler_error: {exc}")
+            try:
+                if not self.state.stop_event.is_set():
+                    records, _, _ = self.state.load_devices()
+                    self.state.telemetry_collector.collect_all(records)
+            except Exception as exc:  # noqa: BLE001
+                self.state.logger.error(f"telemetry_sampler_error: {exc}")
             self.state.stop_event.wait(timeout=interval)
 
     def start(self) -> None:

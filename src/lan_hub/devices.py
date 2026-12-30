@@ -12,11 +12,13 @@ from typing import Any
 
 _MAC_HEX_RE = re.compile(r"^[0-9a-f]{12}$")
 VALID_TELEMETRY_MODES = frozenset({"local", "http_json", "ssh_readonly", "none"})
+VALID_SHUTDOWN_MODES = frozenset({"none", "ssh_windows", "ssh_linux", "upsnap"})
+VALID_SSH_OS = frozenset({"linux", "windows"})
 
 
 @dataclass(frozen=True, slots=True)
 class DeviceRecord:
-    """合并后的统一只读设备视图（含可选只读遥测来源声明）。"""
+    """合并后的统一只读设备视图（含可选只读遥测与受控关机声明）。"""
 
     device_id: str
     name: str
@@ -31,6 +33,12 @@ class DeviceRecord:
     telemetry_mode: str = "none"
     telemetry_url: str | None = None
     ssh_target: str | None = None
+    os_name: str | None = None
+    hardware: str | None = None
+    gpu_model: str | None = None
+    shutdown_mode: str = "none"
+    ssh_os: str = "linux"
+    ssh_identity: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -47,6 +55,12 @@ class DeviceRecord:
             "telemetry_mode": self.telemetry_mode,
             "telemetry_url": self.telemetry_url,
             "ssh_target": self.ssh_target,
+            "os_name": self.os_name,
+            "hardware": self.hardware,
+            "gpu_model": self.gpu_model,
+            "shutdown_mode": self.shutdown_mode,
+            "ssh_os": self.ssh_os,
+            "ssh_identity": self.ssh_identity,
         }
 
 
@@ -66,6 +80,22 @@ def normalize_telemetry_mode(raw: Any) -> str:
         return "none"
     val = str(raw).strip().lower()
     return val if val in VALID_TELEMETRY_MODES else "none"
+
+
+def normalize_shutdown_mode(raw: Any) -> str:
+    """将关机模式归一化为受控枚举值；非法或缺失回落至 none。"""
+    if raw is None:
+        return "none"
+    val = str(raw).strip().lower()
+    return val if val in VALID_SHUTDOWN_MODES else "none"
+
+
+def normalize_ssh_os(raw: Any) -> str:
+    """将 SSH 远端系统类型归一化为 linux 或 windows；非法或缺失回落至 linux。"""
+    if raw is None:
+        return "linux"
+    val = str(raw).strip().lower()
+    return val if val in VALID_SSH_OS else "linux"
 
 
 def _strip_yaml_comment(line: str) -> str:
@@ -296,6 +326,13 @@ def _normalize_raw_entry(raw: dict[str, Any]) -> dict[str, Any] | None:
         "telemetry_mode": normalize_telemetry_mode(raw.get("telemetry_mode")),
         "telemetry_url": _to_str_or_none(raw.get("telemetry_url")),
         "ssh_target": _to_str_or_none(raw.get("ssh_target")),
+        "os_name": _to_str_or_none(raw.get("os_name")),
+        "hardware": _to_str_or_none(raw.get("hardware")),
+        "gpu_model": _to_str_or_none(raw.get("gpu_model")),
+        "shutdown_mode": normalize_shutdown_mode(raw.get("shutdown_mode")),
+        # 未显式配置时保持 None，避免合并阶段覆盖 base 中已设置的 ssh_os
+        "ssh_os": normalize_ssh_os(raw.get("ssh_os")) if raw.get("ssh_os") is not None else None,
+        "ssh_identity": _to_str_or_none(raw.get("ssh_identity")),
     }
 
 
@@ -310,6 +347,10 @@ def _merge_entry(base: dict[str, Any], ext: dict[str, Any]) -> dict[str, Any]:
         "upsnap_id",
         "telemetry_url",
         "ssh_target",
+        "os_name",
+        "hardware",
+        "gpu_model",
+        "ssh_identity",
     ):
         ext_val = ext.get(field)
         if ext_val is not None:
@@ -318,10 +359,16 @@ def _merge_entry(base: dict[str, Any], ext: dict[str, Any]) -> dict[str, Any]:
             if field == "role" and ext_val == "device" and base.get("role"):
                 continue
             merged[field] = ext_val
+    if ext.get("ssh_os") is not None:
+        merged["ssh_os"] = normalize_ssh_os(ext["ssh_os"])
     if ext.get("telemetry_mode") and ext["telemetry_mode"] != "none":
         merged["telemetry_mode"] = ext["telemetry_mode"]
     elif not merged.get("telemetry_mode"):
         merged["telemetry_mode"] = "none"
+    if ext.get("shutdown_mode") and ext["shutdown_mode"] != "none":
+        merged["shutdown_mode"] = ext["shutdown_mode"]
+    elif not merged.get("shutdown_mode"):
+        merged["shutdown_mode"] = "none"
     caps = list(base.get("capabilities", []))
     for cap in ext.get("capabilities", []):
         if cap not in caps:
@@ -446,6 +493,12 @@ def load_device_records(
                 telemetry_mode=entry.get("telemetry_mode", "none"),
                 telemetry_url=entry.get("telemetry_url"),
                 ssh_target=entry.get("ssh_target"),
+                os_name=entry.get("os_name"),
+                hardware=entry.get("hardware"),
+                gpu_model=entry.get("gpu_model"),
+                shutdown_mode=normalize_shutdown_mode(entry.get("shutdown_mode")),
+                ssh_os=normalize_ssh_os(entry.get("ssh_os")),
+                ssh_identity=entry.get("ssh_identity"),
             )
         )
 

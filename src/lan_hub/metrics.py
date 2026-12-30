@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -14,6 +15,7 @@ from typing import Any, Generic, TypeVar
 
 T = TypeVar("T")
 DiskUsageFn = Callable[[Path], Any]
+DEFAULT_THERMAL_PATH = Path("/sys/class/thermal/thermal_zone0/temp")
 
 
 class RingBuffer(Generic[T]):
@@ -168,20 +170,52 @@ def _read_meminfo(
     return total_mb, used_mb, avail_mb, used_pct
 
 
+def _read_cpu_cores(proc_root: Path) -> int | None:
+    try:
+        text = (proc_root / "cpuinfo").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        count = os.cpu_count()
+        return count if count and count > 0 else None
+    cores = sum(
+        1
+        for line in text.splitlines()
+        if ":" in line and line.split(":", 1)[0].strip() == "processor"
+    )
+    if cores > 0:
+        return cores
+    count = os.cpu_count()
+    return count if count and count > 0 else None
+
+
+def _read_temp_c(thermal_path: Path) -> float | None:
+    try:
+        raw = thermal_path.read_text(encoding="utf-8").strip()
+        milli_c = int(raw)
+    except (OSError, ValueError):
+        return None
+    temp = round(milli_c / 1000.0, 1)
+    if not (-40.0 <= temp <= 150.0):
+        return None
+    return temp
+
+
 def collect_host_metrics(
     proc_root: Path = Path("/proc"),
     *,
     disk_path: Path = Path("/"),
+    thermal_path: Path = DEFAULT_THERMAL_PATH,
     prev_cpu_times: tuple[int, int] | None = None,
     disk_usage_fn: DiskUsageFn = shutil.disk_usage,
     clock: Callable[[], float] = time.time,
 ) -> dict[str, Any]:
-    """只读采集主机 CPU/负载/内存/磁盘与运行时长；非 Linux 或 /proc 缺失时优雅降级。"""
+    """只读采集主机 CPU/负载/内存/磁盘/温度与运行时长；非 Linux 或 /proc 缺失时优雅降级。"""
     load_1m, load_5m, load_15m = _read_loadavg(proc_root)
     uptime_sec = _read_uptime(proc_root)
     mem_total_mb, mem_used_mb, mem_available_mb, mem_used_pct = _read_meminfo(proc_root)
     curr_cpu_times = read_cpu_times(proc_root)
     cpu_pct = compute_cpu_pct(prev_cpu_times, curr_cpu_times)
+    cpu_cores = _read_cpu_cores(proc_root)
+    temp_c = _read_temp_c(thermal_path)
     disk_used_pct, disk_free_gb = _read_disk_usage(disk_path, disk_usage_fn)
 
     degraded = any(value is None for value in (load_1m, uptime_sec, mem_total_mb))
@@ -190,6 +224,8 @@ def collect_host_metrics(
         "platform": sys.platform,
         "degraded": degraded,
         "cpu_pct": cpu_pct,
+        "cpu_cores": cpu_cores,
+        "temp_c": temp_c,
         "load_1m": load_1m,
         "load_5m": load_5m,
         "load_15m": load_15m,
@@ -211,11 +247,13 @@ class HostMetricsCollector:
         proc_root: Path = Path("/proc"),
         *,
         disk_path: Path = Path("/"),
+        thermal_path: Path = DEFAULT_THERMAL_PATH,
         disk_usage_fn: DiskUsageFn = shutil.disk_usage,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._proc_root = proc_root
         self._disk_path = disk_path
+        self._thermal_path = thermal_path
         self._disk_usage_fn = disk_usage_fn
         self._clock = clock
         self._lock = threading.Lock()
@@ -230,6 +268,7 @@ class HostMetricsCollector:
         return collect_host_metrics(
             self._proc_root,
             disk_path=self._disk_path,
+            thermal_path=self._thermal_path,
             prev_cpu_times=prev_cpu,
             disk_usage_fn=self._disk_usage_fn,
             clock=self._clock,
@@ -257,17 +296,26 @@ def _read_proc_comm(pid_dir: Path) -> str:
         return ""
 
 
-def _read_proc_stat_state(pid_dir: Path) -> str:
+def _read_proc_stat_info(pid_dir: Path) -> tuple[str, int | None]:
+    """解析 /proc/<pid>/stat 返回 (state, utime+stime)；异常返回 ('', None)。"""
     try:
         text = (pid_dir / "stat").read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
-        return ""
+        return "", None
     # /proc/<pid>/stat 格式为 "pid (comm) state ..."
     end_paren = text.rfind(")")
     if end_paren == -1:
-        return ""
+        return "", None
     tail = text[end_paren + 1 :].strip().split()
-    return tail[0][:1] if tail else ""
+    state = tail[0][:1] if tail else ""
+    # tail[0] 为第 3 字段 state，第 14/15 字段 utime/stime 对应下标 11/12
+    proc_ticks: int | None = None
+    if len(tail) > 12:
+        try:
+            proc_ticks = max(0, int(tail[11]) + int(tail[12]))
+        except ValueError:
+            proc_ticks = None
+    return state, proc_ticks
 
 
 def _parse_int_leading(raw: str | None, default: int = 0) -> int:
@@ -280,17 +328,25 @@ def _parse_int_leading(raw: str | None, default: int = 0) -> int:
         return default
 
 
-def collect_top_processes(
-    proc_root: Path = Path("/proc"),
-    limit: int = 15,
-) -> list[dict[str, Any]]:
-    """纯标准库只读解析 /proc/<pid>/{comm,stat,status}，按 rss_mb 降序返回前 N 条。"""
+def _collect_processes_snapshot(
+    proc_root: Path,
+    limit: int,
+    *,
+    include_usage: bool,
+    prev_proc_ticks: dict[int, int] | None = None,
+    total_cpu_delta: int | None = None,
+) -> tuple[list[dict[str, Any]], dict[int, int]]:
     max_items = max(1, int(limit))
     try:
         entries = list(proc_root.iterdir())
     except OSError:
-        return []
+        return [], {}
 
+    mem_total_mb: float | None = None
+    if include_usage:
+        mem_total_mb, _, _, _ = _read_meminfo(proc_root)
+
+    curr_ticks_map: dict[int, int] = {}
     processes: list[dict[str, Any]] = []
     for entry in entries:
         if not entry.name.isdigit():
@@ -298,27 +354,94 @@ def collect_top_processes(
         pid = int(entry.name)
         status = _read_proc_status(entry)
         name = status.get("Name") or _read_proc_comm(entry)
+        stat_state, proc_ticks = _read_proc_stat_info(entry)
         state_raw = status.get("State", "")
-        state = state_raw.split()[0][:1] if state_raw else _read_proc_stat_state(entry)
+        state = state_raw.split()[0][:1] if state_raw else stat_state
 
         # 进程在扫描过程中可能已退出或权限受限，跳过不报错
         if not name and not state:
             continue
 
         rss_kb = _parse_int_leading(status.get("VmRSS"), default=0)
+        rss_mb = round(max(0, rss_kb) / 1024.0, 1)
         threads = _parse_int_leading(status.get("Threads"), default=1)
-        processes.append(
-            {
-                "pid": pid,
-                "name": name or f"pid-{pid}",
-                "state": state or "?",
-                "rss_mb": round(max(0, rss_kb) / 1024.0, 1),
-                "threads": max(0, threads),
-            }
-        )
+        item: dict[str, Any] = {
+            "pid": pid,
+            "name": name or f"pid-{pid}",
+            "state": state or "?",
+            "rss_mb": rss_mb,
+            "threads": max(0, threads),
+        }
+        if include_usage:
+            if mem_total_mb and mem_total_mb > 0:
+                item["mem_pct"] = round(min(100.0, (rss_mb / mem_total_mb) * 100.0), 1)
+            else:
+                item["mem_pct"] = None
+            cpu_pct = 0.0
+            if proc_ticks is not None:
+                curr_ticks_map[pid] = proc_ticks
+                if (
+                    prev_proc_ticks is not None
+                    and total_cpu_delta is not None
+                    and total_cpu_delta > 0
+                    and pid in prev_proc_ticks
+                ):
+                    delta = proc_ticks - prev_proc_ticks[pid]
+                    if delta >= 0:
+                        cpu_pct = round(min(100.0, (delta / total_cpu_delta) * 100.0), 1)
+            item["cpu_pct"] = cpu_pct
+        processes.append(item)
 
     processes.sort(key=lambda item: (-item["rss_mb"], item["pid"]))
-    return processes[:max_items]
+    return processes[:max_items], curr_ticks_map
+
+
+def collect_top_processes(
+    proc_root: Path = Path("/proc"),
+    limit: int = 15,
+    *,
+    include_usage: bool = False,
+) -> list[dict[str, Any]]:
+    """纯标准库只读解析 /proc/<pid>/{comm,stat,status}，按 rss_mb 降序返回前 N 条。"""
+    processes, _ = _collect_processes_snapshot(
+        proc_root,
+        limit,
+        include_usage=include_usage,
+    )
+    return processes
+
+
+class HostProcessCollector:
+    """带线程安全增量基线的本机 Top 进程采集器（输出 cpu_pct 与 mem_pct）。"""
+
+    def __init__(self, proc_root: Path = Path("/proc")) -> None:
+        self._proc_root = proc_root
+        self._lock = threading.Lock()
+        self._prev_total_ticks: int | None = None
+        self._prev_proc_ticks: dict[int, int] = {}
+
+    def __call__(self, limit: int = 15) -> list[dict[str, Any]]:
+        cpu_times = read_cpu_times(self._proc_root)
+        curr_total = cpu_times[0] if cpu_times is not None else None
+        with self._lock:
+            prev_total = self._prev_total_ticks
+            prev_procs = dict(self._prev_proc_ticks)
+        total_delta: int | None = None
+        if curr_total is not None and prev_total is not None and curr_total > prev_total:
+            total_delta = curr_total - prev_total
+
+        processes, curr_procs = _collect_processes_snapshot(
+            self._proc_root,
+            limit,
+            include_usage=True,
+            prev_proc_ticks=prev_procs,
+            total_cpu_delta=total_delta,
+        )
+        with self._lock:
+            if curr_total is not None:
+                self._prev_total_ticks = curr_total
+            self._prev_proc_ticks = curr_procs
+        return processes
 
 
 def format_sse_event(

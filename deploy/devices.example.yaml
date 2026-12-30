@@ -1,14 +1,23 @@
 # 复制为 /etc/lan-hub/devices.yaml，按实际局域网资产维护（敏感本地版请命名 devices.local.yaml）
-# 可选只读遥测来源字段：
+# 可选字段：
+#   os_name:        操作系统展示名称（可选）
+#   hardware:       硬件配置摘要（可选）
+#   gpu_model:      静态 GPU 型号提示（无 live 数据时前端诚实留空 —）
+#   shutdown_mode:  none | ssh_windows | ssh_linux | upsnap（默认 none）
 #   telemetry_mode: local | http_json | ssh_readonly | none
 #   telemetry_url:  仅 telemetry_mode=http_json 时使用（仅允许内网/Tailnet/回环，严禁 :18020/v1/*）
-#   ssh_target:     仅 telemetry_mode=ssh_readonly 时使用（如 user@100.64.0.10，固定只读采集）
+#   ssh_target:     仅 telemetry_mode=ssh_readonly 或 ssh_* 关机时使用（如 user@100.64.0.10）
+#   ssh_os:         linux | windows（默认 linux，决定只读 SSH 采集探针脚本）
+#   ssh_identity:   可选，仅用于 ssh_readonly 的专用只读私钥路径（配合 IdentitiesOnly=yes 物理隔离关机密钥）
 devices:
   - device_id: dc-pi
     name: Raspberry Pi (dc-pi)
     role: router
     ip: 192.168.220.1
     tailnet_ip: 100.64.0.1
+    os_name: Debian / Raspberry Pi OS
+    hardware: ARM64 / 4C
+    shutdown_mode: none
     telemetry_mode: local
     capabilities: [monitor, tailnet]
 
@@ -18,9 +27,15 @@ devices:
     ip: 192.168.220.10
     mac: 00:00:00:00:00:01
     tailnet_ip: 100.64.0.10
+    os_name: Windows 11
+    hardware: Workstation
+    gpu_model: RTX 4090
+    shutdown_mode: ssh_windows
     telemetry_mode: ssh_readonly
     ssh_target: "lanhub@100.64.0.10"
-    capabilities: [wol, monitor]
+    ssh_os: windows
+    # ssh_identity: "/etc/lan-hub/keys/ro_desktop_dc_ed25519"
+    capabilities: [wol, shutdown, monitor]
 
   - device_id: desktop-jwd
     name: Desktop JWD
@@ -28,15 +43,21 @@ devices:
     ip: 192.168.220.11
     mac: 00:00:00:00:00:02
     tailnet_ip: 100.64.0.11
+    os_name: Windows 11
+    hardware: Workstation
+    shutdown_mode: ssh_windows
     telemetry_mode: none
-    capabilities: [wol]
+    capabilities: [wol, shutdown]
 
   - device_id: gpu220
     name: GPU 220
     role: gpu
     ip: 192.168.220.22
-    mac: 00:00:00:00:00:22
     tailnet_ip: 100.64.0.22
+    os_name: Ubuntu Linux
+    hardware: GPU Server
+    gpu_model: RTX 4090
+    shutdown_mode: none
     telemetry_mode: http_json
     telemetry_url: "http://192.168.220.22:18025/api/status"
-    capabilities: [wol, monitor]
+    capabilities: [monitor]
