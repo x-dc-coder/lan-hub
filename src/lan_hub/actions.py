@@ -28,7 +28,8 @@ WolSender = Callable[..., dict[str, Any]]
 SshRunner = Callable[[list[str], float], tuple[int, str, str]]
 
 _SHUTDOWN_COMMANDS: dict[str, str] = {
-    "ssh_windows": "shutdown /s /t 5",
+    # 使用短横线参数 (-s -t 5) 而非斜杠 (/s /t 5)，避免 Windows OpenSSH DefaultShell 为 Git Bash 时触发 MSYS POSIX 路径改写
+    "ssh_windows": "shutdown.exe -s -t 5",
     "ssh_linux": "sudo -n systemctl poweroff",
 }
 

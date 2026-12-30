@@ -275,8 +275,9 @@ def test_shutdown_device_modes_and_guards() -> None:
         "-o",
         "ConnectTimeout=3",
         "lanhub@100.64.0.10",
-        "shutdown /s /t 5",
+        "shutdown.exe -s -t 5",
     ]
+    assert "/" not in cmds[0][0][-1]
 
     dev_linux = DeviceRecord(
         device_id="node-linux",

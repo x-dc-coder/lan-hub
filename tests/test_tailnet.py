@@ -81,6 +81,9 @@ def test_classify_connection_path() -> None:
     assert classify_connection_path({"CurAddr": "192.168.220.10:41641", "Relay": "sha"}) == "direct"
     assert classify_connection_path({"CurAddr": "", "PeerRelay": "100.64.0.99:4000", "Relay": "sha"}) == "peer_relay"
     assert classify_connection_path({"CurAddr": "", "PeerRelay": "", "Relay": "sha"}) == "derp"
+    assert classify_connection_path({"Online": True, "Active": True, "CurAddr": "", "Relay": "headscale"}) == "derp"
+    assert classify_connection_path({"Online": True, "Active": False, "CurAddr": "", "Relay": "headscale"}) == "idle"
+    assert classify_connection_path({"Online": False, "Active": False, "CurAddr": "", "Relay": "headscale"}) == "none"
     assert classify_connection_path({"CurAddr": "", "PeerRelay": "", "Relay": ""}) == "none"
 
 
@@ -99,8 +102,54 @@ def test_tailnet_status_double_whitelist_sanitizes_all_keys() -> None:
 
     by_host = {p["hostname"]: p for p in status["peers"]}
     assert by_host["desktop-dc"]["path_type"] == "direct"
+    assert by_host["desktop-dc"]["display_name"] == "desktop-dc"
     assert by_host["desktop-jwd"]["path_type"] == "peer_relay"
-    assert by_host["gpu220"]["path_type"] == "derp"
+    assert by_host["gpu220"]["path_type"] == "none"
+
+
+def test_tailnet_display_name_prefers_dns_short_name_and_marks_idle() -> None:
+    payload = {
+        "Version": "1.106.6",
+        "BackendState": "Running",
+        "Self": {
+            "HostName": "dc-pi",
+            "DNSName": "dc-pi.vpn.dc-sy.cn.",
+            "OS": "linux",
+            "TailscaleIPs": ["100.64.0.7"],
+            "Online": True,
+        },
+        "Peer": {
+            "nodekey:iphone": {
+                "HostName": "localhost",
+                "DNSName": "iphone-jwd.vpn.dc-sy.cn.",
+                "OS": "iOS",
+                "TailscaleIPs": ["100.64.0.12"],
+                "Online": True,
+                "Active": False,
+                "CurAddr": "",
+                "Relay": "headscale",
+            },
+            "nodekey:offline": {
+                "HostName": "DC's OPPO Pad Mini",
+                "DNSName": "oppo-pad-mini.vpn.dc-sy.cn.",
+                "OS": "android",
+                "TailscaleIPs": ["100.64.0.4"],
+                "Online": False,
+                "Active": False,
+                "CurAddr": "",
+                "Relay": "headscale",
+            },
+        },
+    }
+    client = TailnetClient(runner=lambda cmd, timeout: (0, json.dumps(payload), ""))
+    status = client.get_status()
+    by_name = {p["display_name"]: p for p in status["peers"]}
+    assert "iphone-jwd" in by_name
+    assert by_name["iphone-jwd"]["path_type"] == "idle"
+    assert "oppo-pad-mini" in by_name
+    assert by_name["oppo-pad-mini"]["path_type"] == "none"
+    assert status["summary"]["derp_peers"] == 0
+    assert status["summary"]["idle_peers"] == 1
 
     assert_no_sensitive_keys(status)
     dumped = json.dumps(status).lower()

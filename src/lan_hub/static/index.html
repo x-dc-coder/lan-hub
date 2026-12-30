@@ -2234,12 +2234,21 @@
         function pushNode(n, isSelf) {
           if (!n) return;
           const ip = Array.isArray(n.tailscale_ips) && n.tailscale_ips.length > 0 ? n.tailscale_ips[0] : "";
-          const name = n.hostname || n.dns_name || ip || "unknown";
+          const dnsShort = n.dns_name ? String(n.dns_name).split(".")[0] : "";
+          const name = n.display_name || dnsShort || n.hostname || ip || "unknown";
           const key = (ip || name).toLowerCase();
           if (seen.has(key)) return;
           seen.add(key);
           const online = Boolean(n.online);
           const rawPath = isSelf ? "self" : (n.path_type || "none");
+          const pingInfo = (ip && state.pingMap[ip]) || state.pingMap[name] || null;
+          const effectivePath = !online
+            ? "offline"
+            : (isSelf
+              ? "self"
+              : ((pingInfo && pingInfo.reachable && pingInfo.path_type && pingInfo.path_type !== "none")
+                ? pingInfo.path_type
+                : rawPath));
           list.push({
             name: name,
             dnsName: n.dns_name || "",
@@ -2247,7 +2256,7 @@
             ip: ip,
             online: online,
             isSelf: isSelf,
-            pathType: online ? rawPath : "offline",
+            pathType: effectivePath,
             curAddr: n.cur_addr || "",
             peerRelay: n.peer_relay || "",
             relay: n.relay || "",
@@ -2383,6 +2392,7 @@
         if (node.pathType === "direct") return '<span class="badge badge-ok">直连</span>';
         if (node.pathType === "peer_relay") return '<span class="badge badge-role">Relay</span>';
         if (node.pathType === "derp") return '<span class="badge badge-warn">DERP</span>';
+        if (node.pathType === "idle") return '<span class="badge badge-role">待机</span>';
         return '<span class="badge badge-role">在线</span>';
       }
 

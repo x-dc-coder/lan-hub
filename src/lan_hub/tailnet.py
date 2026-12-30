@@ -12,7 +12,7 @@ from typing import Any
 from lan_hub.config import DEFAULT_PING_TIMEOUT_SEC, DEFAULT_TAILSCALE_EXPECTED_VERSION
 
 _FORBIDDEN_VALUE_MARKERS = ("nodekey:", "mkey:", "privkey:")
-_ALLOWED_PEER_PATHS = ("direct", "peer_relay", "derp", "none")
+_ALLOWED_PEER_PATHS = ("direct", "peer_relay", "derp", "idle", "none")
 _PING_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$")
 _PONG_LINE_RE = re.compile(
     r"pong\s+from\s+.+?\s+via\s+(?P<via>.+?)\s+in\s+(?P<val>\d+(?:\.\d+)?)\s*(?P<unit>ms|µs|us|s)\b",
@@ -37,7 +37,9 @@ def _default_runner(cmd: list[str], timeout_sec: float) -> tuple[int, str, str]:
 
 
 def classify_connection_path(node: dict[str, Any]) -> str:
-    """判定节点连接路径类型：direct / peer_relay / derp / none。"""
+    """判定节点连接路径类型：direct / peer_relay / derp / idle / none。"""
+    if "Online" in node and not bool(node.get("Online")):
+        return "none"
     cur_addr = str(node.get("CurAddr") or "").strip()
     if cur_addr:
         return "direct"
@@ -46,8 +48,21 @@ def classify_connection_path(node: dict[str, Any]) -> str:
         return "peer_relay"
     relay = str(node.get("Relay") or "").strip()
     if relay:
+        # 节点虽在控制面在线但尚无活跃隧道（Active=False），属于待机空闲而非正在走 DERP 中继
+        if "Active" in node and not bool(node.get("Active")):
+            return "idle"
         return "derp"
     return "none"
+
+
+def _derive_display_name(hostname: str, dns_name: str) -> str:
+    """优先采用 Headscale/Tailscale 分配的规范短名（DNSName 首段），避免 iOS 等端上报 localhost。"""
+    clean_dns = dns_name.strip().rstrip(".")
+    if clean_dns:
+        short = clean_dns.split(".", 1)[0].strip()
+        if short:
+            return short
+    return hostname.strip()
 
 
 def scrub_sensitive_fields(obj: Any) -> Any:
@@ -263,9 +278,12 @@ def _extract_safe_ips(raw_ips: Any) -> list[str]:
 
 def _extract_node_view(node: dict[str, Any], *, is_self: bool = False) -> dict[str, Any]:
     """第一层白名单：仅抽取明确允许的非敏感展示字段。"""
+    hostname = str(node.get("HostName") or "").strip()
+    dns_name = str(node.get("DNSName") or "").strip().rstrip(".")
     view: dict[str, Any] = {
-        "hostname": str(node.get("HostName") or "").strip(),
-        "dns_name": str(node.get("DNSName") or "").strip().rstrip("."),
+        "hostname": hostname,
+        "display_name": _derive_display_name(hostname, dns_name),
+        "dns_name": dns_name,
         "os": str(node.get("OS") or "").strip(),
         "tailscale_ips": _extract_safe_ips(node.get("TailscaleIPs")),
         "online": bool(node.get("Online", False)),
@@ -325,6 +343,7 @@ class TailnetClient:
                 "direct_peers": 0,
                 "peer_relay_peers": 0,
                 "derp_peers": 0,
+                "idle_peers": 0,
             },
         }
 
@@ -369,7 +388,12 @@ class TailnetClient:
             for peer_obj in peers_raw.values():
                 if isinstance(peer_obj, dict):
                     peers.append(_extract_node_view(peer_obj, is_self=False))
-        peers.sort(key=lambda item: (not item["online"], item["hostname"].lower()))
+        peers.sort(
+            key=lambda item: (
+                not item["online"],
+                (item.get("display_name") or item["hostname"]).lower(),
+            )
+        )
 
         actual_version = str(raw.get("Version") or "").strip() or None
         if actual_version is None and isinstance(self_raw, dict):
@@ -392,6 +416,7 @@ class TailnetClient:
                     1 for p in peers if p["online"] and p["path_type"] == "peer_relay"
                 ),
                 "derp_peers": sum(1 for p in peers if p["online"] and p["path_type"] == "derp"),
+                "idle_peers": sum(1 for p in peers if p["online"] and p["path_type"] == "idle"),
             },
         }
         scrubbed = scrub_sensitive_fields(result)
