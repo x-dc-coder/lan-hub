@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>lan-hub · 局域网中控面板</title>
+  <title>lan-hub · Tailscale 内网监控面板</title>
   <style>
     :root {
       --bg: #0d1117;
@@ -32,51 +32,19 @@
       line-height: 1.5;
     }
     .hidden { display: none !important; }
-    .container { max-width: 1180px; margin: 0 auto; padding: 20px; }
+    .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
 
-    /* Login */
-    .login-wrap {
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-    }
-    .login-card {
-      width: 100%;
-      max-width: 390px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 28px;
-    }
-    .login-card h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: 0.2px; }
-    .login-card p { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
-    .field { margin-bottom: 14px; }
-    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-    .field input {
-      width: 100%;
-      padding: 10px 12px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--bg);
-      color: var(--text);
-      font-size: 14px;
-    }
-    .field input:focus { outline: none; border-color: var(--accent); }
-
-    /* Buttons & Badges */
-    button {
+    button, select {
       cursor: pointer;
       border: 1px solid var(--border);
       background: var(--surface-2);
       color: var(--text);
       border-radius: 8px;
-      padding: 7px 12px;
+      padding: 6px 12px;
       font-size: 13px;
       transition: border-color 0.15s, background 0.15s;
     }
-    button:hover { border-color: var(--accent); }
+    button:hover, select:hover { border-color: var(--accent); }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     button.primary {
       background: #0284c7;
@@ -85,7 +53,7 @@
       font-weight: 600;
     }
     button.primary:hover { background: #0369a1; }
-    .btn-block { width: 100%; padding: 10px 14px; }
+    button.compact { padding: 4px 10px; font-size: 12px; }
 
     .badge {
       display: inline-flex;
@@ -103,7 +71,6 @@
     .b-info { background: var(--accent-soft); color: var(--accent); border-color: rgba(56,189,248,0.3); }
     .b-muted { background: #21262d; color: var(--muted); border-color: var(--border); }
 
-    /* Topbar */
     .topbar {
       display: flex;
       flex-wrap: wrap;
@@ -114,14 +81,13 @@
       margin-bottom: 18px;
       border-bottom: 1px solid var(--border);
     }
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .brand h1 { margin: 0; font-size: 19px; }
+    .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand h1 { margin: 0; font-size: 20px; }
     .actions-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-    /* KPIs & Panels */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 12px;
       margin-bottom: 18px;
     }
@@ -137,10 +103,11 @@
 
     .section-head {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      margin: 22px 0 12px;
+      margin: 24px 0 12px;
     }
     .section-head h2 { margin: 0; font-size: 16px; }
     .notice {
@@ -154,9 +121,41 @@
     .notice.err { background: var(--err-soft); border-color: rgba(248,81,73,0.4); color: #ffb4ae; }
     .notice.ok { background: var(--ok-soft); border-color: rgba(63,185,80,0.4); color: #9be9a8; }
 
+    /* Monitor panel */
+    .monitor-summary {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .stat-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .stat-box .lbl { font-size: 11px; color: var(--muted); }
+    .stat-box .val { font-size: 18px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .chart-title { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px; }
+    svg.spark {
+      width: 100%;
+      height: 110px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      display: block;
+    }
+
+    /* Devices */
     .devices-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
       gap: 12px;
     }
     .device-card { display: flex; flex-direction: column; gap: 10px; }
@@ -175,60 +174,32 @@
     .device-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
     .device-msg { font-size: 12px; color: var(--muted); font-family: var(--mono); min-height: 18px; }
 
-    /* Charts */
-    .charts-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-      gap: 12px;
-    }
-    .chart-title { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px; }
-    svg.spark {
-      width: 100%;
-      height: 110px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      display: block;
-    }
-
-    /* Table */
+    /* Tables */
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td {
       text-align: left;
-      padding: 9px 10px;
+      padding: 8px 10px;
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
     }
     th { color: var(--muted); font-weight: 600; font-size: 12px; }
     td.mono { font-family: var(--mono); font-size: 12px; }
+    .muted { color: var(--muted); font-size: 12px; }
   </style>
 </head>
 <body>
-  <section id="loginView" class="login-wrap">
-    <form id="loginForm" class="login-card">
-      <h1>lan-hub</h1>
-      <p>局域网本地中控面板（离线可用 · 纯内存指标）</p>
-      <div id="loginError" class="notice err hidden"></div>
-      <div class="field">
-        <label for="passwordInput">管理员口令</label>
-        <input id="passwordInput" type="password" autocomplete="current-password" required placeholder="输入 LAN_HUB_ADMIN_PASSWORD" />
-      </div>
-      <button type="submit" class="primary btn-block">登录中控面板</button>
-    </form>
-  </section>
-
-  <main id="appView" class="container hidden">
+  <main id="appView" class="container">
     <header class="topbar">
       <div class="brand">
         <h1>lan-hub</h1>
         <span id="versionBadge" class="badge b-info">v0.1.0</span>
+        <span class="badge b-ok">纯内网模式 · 后续对接 Casdoor</span>
+        <span id="protoBadge" class="badge b-muted">HTTP 内网直连</span>
         <span id="sseBadge" class="badge b-muted">SSE 未连接</span>
-        <span id="tlsBadge" class="badge b-muted">TLS</span>
       </div>
       <div class="actions-bar">
-        <button id="refreshBtn" type="button">刷新状态</button>
-        <button id="logoutBtn" type="button">退出登录</button>
+        <button id="refreshBtn" type="button">刷新全部</button>
       </div>
     </header>
 
@@ -246,45 +217,85 @@
         <div id="kpiTailnetVer" class="kpi-sub">版本基线：-</div>
       </div>
       <div class="card">
-        <div class="kpi-label">内存使用率</div>
+        <div class="kpi-label">本机内存使用率</div>
         <div id="kpiMem" class="kpi-val">-</div>
         <div id="kpiMemSub" class="kpi-sub">纯内存 Ring Buffer</div>
       </div>
       <div class="card">
-        <div class="kpi-label">系统负载 (1m)</div>
-        <div id="kpiLoad" class="kpi-val">-</div>
+        <div class="kpi-label">本机 CPU / 负载 (1m)</div>
+        <div id="kpiCpuLoad" class="kpi-val">-</div>
         <div id="kpiUptime" class="kpi-sub">运行时长：-</div>
       </div>
     </section>
 
     <div class="section-head">
-      <h2>实时主机指标（纯内存缓冲）</h2>
-      <span id="bufferMeta" class="badge b-muted">0 点</span>
-    </div>
-    <section class="charts-grid">
-      <div class="card">
-        <div class="chart-title">
-          <span>负载曲线 (load_1m)</span>
-          <span id="loadLatest" class="badge b-info">-</span>
-        </div>
-        <svg id="loadChart" class="spark" viewBox="0 0 400 100" preserveAspectRatio="none"></svg>
+      <h2>主机资源与进程监控</h2>
+      <div class="actions-bar">
+        <label for="hostSelect" class="muted">目标主机：</label>
+        <select id="hostSelect"></select>
+        <span id="hostStatusBadge" class="badge b-muted">-</span>
+        <span id="bufferMeta" class="badge b-muted">0 点</span>
       </div>
-      <div class="card">
-        <div class="chart-title">
-          <span>内存使用率 (mem_used_pct)</span>
-          <span id="memLatest" class="badge b-ok">-</span>
+    </div>
+    <section class="card" style="margin-bottom: 12px;">
+      <div class="monitor-summary">
+        <div class="stat-box">
+          <div class="lbl">CPU 使用率</div>
+          <div id="nodeCpu" class="val">-</div>
         </div>
-        <svg id="memChart" class="spark" viewBox="0 0 400 100" preserveAspectRatio="none"></svg>
+        <div class="stat-box">
+          <div class="lbl">内存使用率</div>
+          <div id="nodeMem" class="val">-</div>
+        </div>
+        <div class="stat-box">
+          <div class="lbl">负载 (1m / 5m / 15m)</div>
+          <div id="nodeLoad" class="val">-</div>
+        </div>
+        <div class="stat-box">
+          <div class="lbl">磁盘占用 / 可用</div>
+          <div id="nodeDisk" class="val">-</div>
+        </div>
+      </div>
+      <div id="nodeError" class="notice err hidden"></div>
+      <div class="charts-grid">
+        <div>
+          <div class="chart-title">
+            <span>本机负载曲线 (load_1m · SSE)</span>
+            <span id="loadLatest" class="badge b-info">-</span>
+          </div>
+          <svg id="loadChart" class="spark" viewBox="0 0 400 100" preserveAspectRatio="none"></svg>
+        </div>
+        <div>
+          <div class="chart-title">
+            <span>本机内存曲线 (mem_used_pct · SSE)</span>
+            <span id="memLatest" class="badge b-ok">-</span>
+          </div>
+          <svg id="memChart" class="spark" viewBox="0 0 400 100" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>PID</th>
+              <th>进程名</th>
+              <th>状态</th>
+              <th>内存 RSS (MB)</th>
+              <th>线程</th>
+            </tr>
+          </thead>
+          <tbody id="procBody"></tbody>
+        </table>
       </div>
     </section>
 
     <div class="section-head">
-      <h2>局域网设备与电源 / 桌面控制</h2>
+      <h2>设备与远程唤醒（WOL）</h2>
     </div>
     <section id="devicesGrid" class="devices-grid"></section>
 
     <div class="section-head">
-      <h2>Tailnet 节点链路质量（双层脱敏）</h2>
+      <h2>Tailnet 节点链路观测（双层脱敏）</h2>
     </div>
     <section class="card table-wrap">
       <table>
@@ -297,6 +308,7 @@
             <th>路径</th>
             <th>中继 / 直连地址</th>
             <th>流量 (Rx / Tx)</th>
+            <th>按需探测</th>
           </tr>
         </thead>
         <tbody id="tailnetBody"></tbody>
@@ -310,6 +322,8 @@
       let metricPoints = [];
       let metricsCapacity = 360;
       let eventSource = null;
+      let telemetryNodes = [];
+      let selectedNodeId = "";
       let tailnetByIp = new Map();
       let tailnetByHost = new Map();
 
@@ -350,33 +364,14 @@
 
       async function api(path, options = {}) {
         const res = await fetch(path, {
-          credentials: "same-origin",
           headers: { "Content-Type": "application/json", ...(options.headers || {}) },
           ...options,
         });
-        if (res.status === 401 && path !== "/api/v1/auth/login") {
-          switchToLogin();
-          throw new Error("会话已过期，请重新登录");
-        }
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(data.error || "请求失败 (" + res.status + ")");
         }
         return data;
-      }
-
-      function switchToLogin() {
-        if (eventSource) {
-          eventSource.close();
-          eventSource = null;
-        }
-        $("appView").classList.add("hidden");
-        $("loginView").classList.remove("hidden");
-      }
-
-      function switchToApp() {
-        $("loginView").classList.add("hidden");
-        $("appView").classList.remove("hidden");
       }
 
       function drawSpark(svgId, values, color, maxFixed = null) {
@@ -436,13 +431,10 @@
         const latest = metricPoints[metricPoints.length - 1];
         if (!latest) return;
 
-        if (latest.load_1m != null) {
-          $("kpiLoad").textContent = latest.load_1m.toFixed(2);
-          $("loadLatest").textContent = latest.load_1m.toFixed(2);
-        } else {
-          $("kpiLoad").textContent = "N/A";
-          $("loadLatest").textContent = "降级";
-        }
+        const cpuTxt = latest.cpu_pct != null ? latest.cpu_pct.toFixed(1) + "%" : "N/A";
+        const loadTxt = latest.load_1m != null ? latest.load_1m.toFixed(2) : "N/A";
+        $("kpiCpuLoad").textContent = cpuTxt + " / " + loadTxt;
+        $("loadLatest").textContent = loadTxt;
         $("kpiUptime").textContent = "运行时长：" + fmtUptime(latest.uptime_sec);
 
         if (latest.mem_used_pct != null) {
@@ -457,6 +449,89 @@
 
         drawSpark("loadChart", metricPoints.map((p) => p.load_1m), "#38bdf8");
         drawSpark("memChart", metricPoints.map((p) => p.mem_used_pct), "#3fb950", 100);
+      }
+
+      function renderSelectedNode() {
+        const node = telemetryNodes.find((n) => n.device_id === selectedNodeId) || telemetryNodes[0];
+        const statusBadge = $("hostStatusBadge");
+        const errBox = $("nodeError");
+        const procBody = $("procBody");
+        clearChildren(procBody);
+
+        if (!node) {
+          statusBadge.textContent = "无节点";
+          statusBadge.className = "badge b-muted";
+          $("nodeCpu").textContent = "-";
+          $("nodeMem").textContent = "-";
+          $("nodeLoad").textContent = "-";
+          $("nodeDisk").textContent = "-";
+          errBox.classList.add("hidden");
+          return;
+        }
+
+        selectedNodeId = node.device_id;
+        $("hostSelect").value = selectedNodeId;
+        const stCls = node.status === "ok" ? "b-ok" : node.status === "unconfigured" ? "b-muted" : "b-err";
+        statusBadge.textContent = node.mode + " · " + node.status;
+        statusBadge.className = "badge " + stCls;
+
+        if (node.error) {
+          errBox.textContent = node.error;
+          errBox.classList.remove("hidden");
+        } else {
+          errBox.classList.add("hidden");
+        }
+
+        const m = node.metrics || {};
+        $("nodeCpu").textContent = m.cpu_pct != null ? Number(m.cpu_pct).toFixed(1) + "%" : "N/A";
+        $("nodeMem").textContent = m.mem_used_pct != null ? Number(m.mem_used_pct).toFixed(1) + "%" : "N/A";
+        $("nodeLoad").textContent =
+          m.load_1m != null
+            ? [m.load_1m, m.load_5m, m.load_15m].map((v) => (v != null ? Number(v).toFixed(2) : "-")).join(" / ")
+            : "N/A";
+        $("nodeDisk").textContent =
+          m.disk_used_pct != null
+            ? Number(m.disk_used_pct).toFixed(1) + "% / " + (m.disk_free_gb != null ? m.disk_free_gb + " GB" : "-")
+            : "N/A";
+
+        const procs = node.processes || [];
+        if (procs.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 5;
+          td.className = "muted";
+          td.textContent = node.status === "ok" ? "当前无进程数据（非 Linux 或采集源未返回）" : "未获取到进程列表";
+          tr.appendChild(td);
+          procBody.appendChild(tr);
+          return;
+        }
+        procs.forEach((p) => {
+          const tr = document.createElement("tr");
+          [p.pid, p.name, p.state, Number(p.rss_mb || 0).toFixed(1), p.threads].forEach((val, idx) => {
+            const td = document.createElement("td");
+            if (idx === 0 || idx >= 2) td.className = "mono";
+            td.textContent = String(val);
+            tr.appendChild(td);
+          });
+          procBody.appendChild(tr);
+        });
+      }
+
+      function renderTelemetryNodes(data) {
+        telemetryNodes = data.nodes || [];
+        const sel = $("hostSelect");
+        clearChildren(sel);
+        telemetryNodes.forEach((n) => {
+          const opt = document.createElement("option");
+          opt.value = n.device_id;
+          opt.textContent = n.name + " (" + n.device_id + " · " + n.mode + ")";
+          sel.appendChild(opt);
+        });
+        if (!telemetryNodes.some((n) => n.device_id === selectedNodeId)) {
+          const localNode = telemetryNodes.find((n) => n.mode === "local");
+          selectedNodeId = localNode ? localNode.device_id : (telemetryNodes[0] ? telemetryNodes[0].device_id : "");
+        }
+        renderSelectedNode();
       }
 
       function leaseBadgeClass(state) {
@@ -520,7 +595,9 @@
           badges.appendChild(makeBadge(dev.lease_state, leaseBadgeClass(dev.lease_state)));
           const peer = findPeerForDevice(dev);
           if (peer) {
-            badges.appendChild(makeBadge(peer.online ? peer.path_type : "offline", peer.online ? pathBadgeClass(peer.path_type) : "b-err"));
+            badges.appendChild(
+              makeBadge(peer.online ? peer.path_type : "offline", peer.online ? pathBadgeClass(peer.path_type) : "b-err")
+            );
           }
           top.appendChild(titleBox);
           top.appendChild(badges);
@@ -532,8 +609,8 @@
             ["IPv4", dev.ip || "-"],
             ["MAC", dev.mac || "-"],
             ["Tailnet", dev.tailnet_ip || "-"],
-            ["来源", dev.source || "-"],
-            ["WOL", dev.upsnap_id ? "UpSnap" : (dev.mac ? "UDP 兜底" : "未配置")],
+            ["遥测", dev.telemetry_mode || "none"],
+            ["WOL", dev.upsnap_id ? "UpSnap 回环" : (dev.mac ? "UDP 102B" : "未配置")],
           ].forEach(([k, v]) => {
             const ke = document.createElement("div");
             ke.className = "k";
@@ -561,10 +638,11 @@
           if (dev.upsnap_id || dev.mac) {
             const wakeBtn = document.createElement("button");
             wakeBtn.type = "button";
+            wakeBtn.className = "primary";
             wakeBtn.textContent = "唤醒 (WOL)";
             wakeBtn.addEventListener("click", async () => {
               wakeBtn.disabled = true;
-              msg.textContent = "正在发送唤醒指令...";
+              msg.textContent = "正在发送 WOL 魔术包...";
               try {
                 const res = await api("/api/v1/devices/" + encodeURIComponent(dev.device_id) + "/wake", {
                   method: "POST",
@@ -581,51 +659,16 @@
             btns.appendChild(wakeBtn);
           }
 
-          if (dev.tailremote_url || dev.ip || dev.tailnet_ip) {
-            const probeBtn = document.createElement("button");
-            probeBtn.type = "button";
-            probeBtn.textContent = "探测桌面";
-            probeBtn.addEventListener("click", async () => {
-              probeBtn.disabled = true;
-              msg.textContent = "正在探测端口 " + dev.desktop_port + "...";
-              try {
-                const res = await api("/api/v1/devices/" + encodeURIComponent(dev.device_id) + "/desktop-status");
-                msg.textContent = res.reachable
-                  ? "桌面就绪 (" + res.latency_ms + " ms)"
-                  : "未就绪：" + (res.error || "端口关闭");
-              } catch (err) {
-                msg.textContent = err.message;
-              } finally {
-                probeBtn.disabled = false;
-              }
+          if (dev.telemetry_mode && dev.telemetry_mode !== "none") {
+            const viewBtn = document.createElement("button");
+            viewBtn.type = "button";
+            viewBtn.textContent = "查看监控";
+            viewBtn.addEventListener("click", () => {
+              selectedNodeId = dev.device_id;
+              renderSelectedNode();
+              $("hostSelect").scrollIntoView({ behavior: "smooth", block: "center" });
             });
-            btns.appendChild(probeBtn);
-          }
-
-          if (dev.tailremote_url) {
-            const openBtn = document.createElement("button");
-            openBtn.type = "button";
-            openBtn.className = "primary";
-            openBtn.textContent = "打开桌面";
-            openBtn.addEventListener("click", async () => {
-              openBtn.disabled = true;
-              msg.textContent = "探测 " + dev.desktop_port + " 就绪态...";
-              try {
-                const res = await api("/api/v1/devices/" + encodeURIComponent(dev.device_id) + "/desktop-status");
-                if (res.reachable) {
-                  msg.textContent = "已就绪，正在新标签页打开...";
-                  window.open(res.tailremote_url || dev.tailremote_url, "_blank", "noopener");
-                } else {
-                  msg.textContent = "目标桌面未就绪：" + (res.error || "请先唤醒");
-                  showToast(dev.name + " 端口 " + dev.desktop_port + " 未就绪", false);
-                }
-              } catch (err) {
-                msg.textContent = err.message;
-              } finally {
-                openBtn.disabled = false;
-              }
-            });
-            btns.appendChild(openBtn);
+            btns.appendChild(viewBtn);
           }
 
           card.appendChild(btns);
@@ -645,7 +688,7 @@
           $("kpiTailnetVer").textContent = data.error || "不可用";
           const tr = document.createElement("tr");
           const td = document.createElement("td");
-          td.colSpan = 7;
+          td.colSpan = 8;
           td.textContent = "Tailnet 状态不可用：" + (data.error || "未知原因");
           tr.appendChild(td);
           tbody.appendChild(tr);
@@ -664,18 +707,16 @@
           (p.tailscale_ips || []).forEach((ip) => tailnetByIp.set(ip, p));
           if (p.hostname) tailnetByHost.set(p.hostname.toLowerCase(), p);
 
+          const target = (p.tailscale_ips && p.tailscale_ips[0]) || p.hostname || "";
           const tr = document.createElement("tr");
-          const cols = [
-            p.hostname || p.dns_name || "-",
-            p.os || "-",
-            (p.tailscale_ips && p.tailscale_ips[0]) || "-",
-          ];
-          cols.forEach((val, idx) => {
-            const td = document.createElement("td");
-            if (idx === 2) td.className = "mono";
-            td.textContent = val;
-            tr.appendChild(td);
-          });
+          [p.hostname || p.dns_name || "-", p.os || "-", (p.tailscale_ips && p.tailscale_ips[0]) || "-"].forEach(
+            (val, idx) => {
+              const td = document.createElement("td");
+              if (idx === 2) td.className = "mono";
+              td.textContent = val;
+              tr.appendChild(td);
+            }
+          );
 
           const onlineTd = document.createElement("td");
           onlineTd.appendChild(makeBadge(p.online ? "online" : "offline", p.online ? "b-ok" : "b-err"));
@@ -694,6 +735,41 @@
           txTd.className = "mono";
           txTd.textContent = fmtBytes(p.rx_bytes) + " / " + fmtBytes(p.tx_bytes);
           tr.appendChild(txTd);
+
+          const pingTd = document.createElement("td");
+          pingTd.style.display = "flex";
+          pingTd.style.alignItems = "center";
+          pingTd.style.gap = "8px";
+          const pingBtn = document.createElement("button");
+          pingBtn.type = "button";
+          pingBtn.className = "compact";
+          pingBtn.textContent = "Ping";
+          pingBtn.disabled = !target;
+          const pingOut = document.createElement("span");
+          pingOut.className = "muted mono";
+          pingBtn.addEventListener("click", async () => {
+            pingBtn.disabled = true;
+            pingOut.textContent = "探测中...";
+            try {
+              const res = await api("/api/v1/tailnet/ping", {
+                method: "POST",
+                body: JSON.stringify({ target, count: 3 }),
+              });
+              if (res.reachable) {
+                pingOut.textContent =
+                  res.path_type + " · " + res.min_ms + "/" + res.avg_ms + "/" + res.max_ms + " ms";
+              } else {
+                pingOut.textContent = "不可达：" + (res.error || "无响应");
+              }
+            } catch (err) {
+              pingOut.textContent = err.message;
+            } finally {
+              pingBtn.disabled = false;
+            }
+          });
+          pingTd.appendChild(pingBtn);
+          pingTd.appendChild(pingOut);
+          tr.appendChild(pingTd);
 
           tbody.appendChild(tr);
         });
@@ -730,40 +806,28 @@
       }
 
       async function loadAll() {
-        const [health, tailnet, devices, recent] = await Promise.all([
-          fetch("/healthz").then((r) => r.json()).catch(() => ({})),
+        const [health, tailnet, devices, telemetry, recent] = await Promise.all([
+          api("/healthz"),
           api("/api/v1/tailnet/status"),
           api("/api/v1/devices"),
+          api("/api/v1/nodes/telemetry"),
           api("/api/v1/metrics/recent"),
         ]);
         if (health.version) $("versionBadge").textContent = "v" + health.version;
-        $("tlsBadge").textContent = health.tls_enabled ? "TLS 已启用" : "HTTP 明文";
-        $("tlsBadge").className = "badge " + (health.tls_enabled ? "b-ok" : "b-warn");
+        $("protoBadge").textContent = health.tls_enabled ? "TLS 已启用" : "HTTP 内网直连";
+        $("protoBadge").className = "badge " + (health.tls_enabled ? "b-ok" : "b-info");
         metricsCapacity = recent.capacity || 360;
         metricPoints = recent.points || [];
         renderMetrics();
+        renderTelemetryNodes(telemetry);
         renderTailnet(tailnet);
         renderDevices(devices);
         connectSse();
       }
 
-      $("loginForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const errEl = $("loginError");
-        errEl.classList.add("hidden");
-        const password = $("passwordInput").value;
-        try {
-          await api("/api/v1/auth/login", {
-            method: "POST",
-            body: JSON.stringify({ password }),
-          });
-          $("passwordInput").value = "";
-          switchToApp();
-          await loadAll();
-        } catch (err) {
-          errEl.textContent = err.message;
-          errEl.classList.remove("hidden");
-        }
+      $("hostSelect").addEventListener("change", (e) => {
+        selectedNodeId = e.target.value;
+        renderSelectedNode();
       });
 
       $("refreshBtn").addEventListener("click", async () => {
@@ -775,23 +839,7 @@
         }
       });
 
-      $("logoutBtn").addEventListener("click", async () => {
-        try {
-          await api("/api/v1/auth/logout", { method: "POST" });
-        } catch (_) {}
-        switchToLogin();
-      });
-
-      // 启动时探测当前会话
-      (async () => {
-        try {
-          await api("/api/v1/auth/me");
-          switchToApp();
-          await loadAll();
-        } catch (_) {
-          switchToLogin();
-        }
-      })();
+      loadAll().catch((err) => showToast("初始化加载失败：" + err.message, false));
     })();
   </script>
 </body>

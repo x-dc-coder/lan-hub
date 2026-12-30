@@ -10,13 +10,13 @@ import re
 import time
 from typing import Any
 
-DEFAULT_DESKTOP_PORT = 7444
 _MAC_HEX_RE = re.compile(r"^[0-9a-f]{12}$")
+VALID_TELEMETRY_MODES = frozenset({"local", "http_json", "ssh_readonly", "none"})
 
 
 @dataclass(frozen=True, slots=True)
 class DeviceRecord:
-    """合并后的统一只读设备视图。"""
+    """合并后的统一只读设备视图（含可选只读遥测来源声明）。"""
 
     device_id: str
     name: str
@@ -27,9 +27,10 @@ class DeviceRecord:
     source: str
     lease_state: str
     capabilities: tuple[str, ...]
-    tailremote_url: str | None
-    desktop_port: int = DEFAULT_DESKTOP_PORT
     upsnap_id: str | None = None
+    telemetry_mode: str = "none"
+    telemetry_url: str | None = None
+    ssh_target: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -42,9 +43,10 @@ class DeviceRecord:
             "source": self.source,
             "lease_state": self.lease_state,
             "capabilities": list(self.capabilities),
-            "tailremote_url": self.tailremote_url,
-            "desktop_port": self.desktop_port,
             "upsnap_id": self.upsnap_id,
+            "telemetry_mode": self.telemetry_mode,
+            "telemetry_url": self.telemetry_url,
+            "ssh_target": self.ssh_target,
         }
 
 
@@ -56,6 +58,14 @@ def normalize_mac_optional(raw: str | None) -> str | None:
     if not _MAC_HEX_RE.match(compact):
         return None
     return ":".join(compact[i : i + 2] for i in range(0, 12, 2))
+
+
+def normalize_telemetry_mode(raw: Any) -> str:
+    """将遥测模式归一化为受控枚举值；非法或缺失回落至 none。"""
+    if raw is None:
+        return "none"
+    val = str(raw).strip().lower()
+    return val if val in VALID_TELEMETRY_MODES else "none"
 
 
 def _strip_yaml_comment(line: str) -> str:
@@ -126,7 +136,6 @@ def parse_devices_yaml(text: str) -> list[dict[str, Any]]:
     if stripped[0] in {"{", "["}:
         return _extract_device_list(json.loads(stripped))
 
-    # 轻量级状态机解析：支持顶层 devices: 下的列表项（- key: val）与简单嵌套列表（capabilities:）
     items: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
     current_list_key: str | None = None
@@ -151,7 +160,6 @@ def parse_devices_yaml(text: str) -> list[dict[str, Any]]:
                     parsed = json.loads(tail)
                     return _extract_device_list({"devices": parsed})
                 continue
-            # 兼容直接以列表开头的 devices.yaml
             if content.startswith("- "):
                 in_devices_section = True
                 devices_indent = -1
@@ -159,19 +167,16 @@ def parse_devices_yaml(text: str) -> list[dict[str, Any]]:
                 continue
 
         if devices_indent >= 0 and indent <= devices_indent and not content.startswith("- "):
-            # 离开 devices 区块
             break
 
         if content.startswith("- "):
             rest = content[2:].strip()
-            # 嵌套字段列表项（例如 capabilities:\n  - wol）
             if current is not None and current_list_key is not None and indent > item_indent:
                 target = current.setdefault(current_list_key, [])
                 if isinstance(target, list):
                     target.append(_parse_yaml_scalar(rest))
                 continue
 
-            # 新设备记录
             if current is not None:
                 items.append(current)
             current = {}
@@ -267,16 +272,6 @@ def _to_capabilities(value: Any) -> list[str]:
     return [text] if text else []
 
 
-def _to_port(value: Any) -> int:
-    if value is None:
-        return DEFAULT_DESKTOP_PORT
-    try:
-        port = int(value)
-    except (TypeError, ValueError):
-        return DEFAULT_DESKTOP_PORT
-    return port if 1 <= port <= 65535 else DEFAULT_DESKTOP_PORT
-
-
 def _normalize_raw_entry(raw: dict[str, Any]) -> dict[str, Any] | None:
     dev_id = (
         _to_str_or_none(raw.get("device_id"))
@@ -297,27 +292,36 @@ def _normalize_raw_entry(raw: dict[str, Any]) -> dict[str, Any] | None:
         "tailnet_ip": _to_str_or_none(raw.get("tailnet_ip"))
         or _to_str_or_none(raw.get("tailscale_ip")),
         "capabilities": _to_capabilities(raw.get("capabilities")),
-        "tailremote_url": _to_str_or_none(raw.get("tailremote_url")),
-        "desktop_port": _to_port(raw.get("desktop_port")),
         "upsnap_id": _to_str_or_none(raw.get("upsnap_id")),
+        "telemetry_mode": normalize_telemetry_mode(raw.get("telemetry_mode")),
+        "telemetry_url": _to_str_or_none(raw.get("telemetry_url")),
+        "ssh_target": _to_str_or_none(raw.get("ssh_target")),
     }
 
 
 def _merge_entry(base: dict[str, Any], ext: dict[str, Any]) -> dict[str, Any]:
     merged = dict(base)
-    for field in ("name", "role", "ip", "mac", "tailnet_ip", "tailremote_url", "upsnap_id"):
+    for field in (
+        "name",
+        "role",
+        "ip",
+        "mac",
+        "tailnet_ip",
+        "upsnap_id",
+        "telemetry_url",
+        "ssh_target",
+    ):
         ext_val = ext.get(field)
         if ext_val is not None:
-            # 保留 inventory 中显式 name/role 除非 ext 显式提供了非占位值
             if field == "name" and ext_val == ext["device_id"] and base.get("name"):
                 continue
             if field == "role" and ext_val == "device" and base.get("role"):
                 continue
             merged[field] = ext_val
-    if ext.get("desktop_port") and ext["desktop_port"] != DEFAULT_DESKTOP_PORT:
-        merged["desktop_port"] = ext["desktop_port"]
-    elif not merged.get("desktop_port"):
-        merged["desktop_port"] = DEFAULT_DESKTOP_PORT
+    if ext.get("telemetry_mode") and ext["telemetry_mode"] != "none":
+        merged["telemetry_mode"] = ext["telemetry_mode"]
+    elif not merged.get("telemetry_mode"):
+        merged["telemetry_mode"] = "none"
     caps = list(base.get("capabilities", []))
     for cap in ext.get("capabilities", []):
         if cap not in caps:
@@ -438,13 +442,13 @@ def load_device_records(
                 source="+".join(sources[dev_id]),
                 lease_state=lease_state,
                 capabilities=tuple(entry.get("capabilities", [])),
-                tailremote_url=entry.get("tailremote_url"),
-                desktop_port=entry.get("desktop_port", DEFAULT_DESKTOP_PORT),
                 upsnap_id=entry.get("upsnap_id"),
+                telemetry_mode=entry.get("telemetry_mode", "none"),
+                telemetry_url=entry.get("telemetry_url"),
+                ssh_target=entry.get("ssh_target"),
             )
         )
 
-    # 补充仅出现在 dnsmasq.leases 中的动态终端
     if leases is not None:
         for lease in leases:
             mac = lease["mac"]
@@ -466,9 +470,10 @@ def load_device_records(
                     source="dnsmasq",
                     lease_state=lease["lease_state"],
                     capabilities=(),
-                    tailremote_url=None,
-                    desktop_port=DEFAULT_DESKTOP_PORT,
                     upsnap_id=None,
+                    telemetry_mode="none",
+                    telemetry_url=None,
+                    ssh_target=None,
                 )
             )
 

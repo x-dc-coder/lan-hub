@@ -1,12 +1,22 @@
-"""metrics 模块单元测试：线程安全 RingBuffer、/proc 只读采样、非 Linux 降级与 SSE 格式化。"""
+"""metrics 模块单元测试：RingBuffer、/proc 资源与 Top 进程采集、降级与 SSE 帧。"""
 
 from __future__ import annotations
 
+from collections import namedtuple
 import json
 from pathlib import Path
 import threading
 
-from lan_hub.metrics import RingBuffer, collect_host_metrics, format_sse_event
+from lan_hub.metrics import (
+    HostMetricsCollector,
+    RingBuffer,
+    collect_host_metrics,
+    collect_top_processes,
+    compute_cpu_pct,
+    format_sse_event,
+)
+
+_DiskUsage = namedtuple("_DiskUsage", ["total", "used", "free"])
 
 
 def test_ring_buffer_bounded_and_from_retention() -> None:
@@ -42,11 +52,20 @@ def test_ring_buffer_thread_safety() -> None:
     assert len(buf) == 50
 
 
-def test_collect_host_metrics_from_fake_proc(tmp_path: Path) -> None:
+def test_compute_cpu_pct_delta_and_edge_cases() -> None:
+    assert compute_cpu_pct(None, (100, 50)) is None
+    assert compute_cpu_pct((100, 50), None) is None
+    assert compute_cpu_pct((100, 50), (100, 50)) is None
+    assert compute_cpu_pct((200, 100), (100, 50)) is None
+    assert compute_cpu_pct((1000, 600), (1200, 750)) == 25.0
+
+
+def test_collect_host_metrics_cpu_disk_and_mem_from_fake_proc(tmp_path: Path) -> None:
     proc = tmp_path / "proc"
     proc.mkdir()
     (proc / "loadavg").write_text("0.42 0.31 0.25 1/180 1234\n", encoding="utf-8")
     (proc / "uptime").write_text("3661.50 14000.00\n", encoding="utf-8")
+    (proc / "stat").write_text("cpu  1000 0 200 800 0 0 0 0 0 0\n", encoding="utf-8")
     (proc / "meminfo").write_text(
         "\n".join(
             [
@@ -61,7 +80,16 @@ def test_collect_host_metrics_from_fake_proc(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    sample = collect_host_metrics(proc_root=proc, clock=lambda: 1_700_000_000.0)
+    gb = 1024 ** 3
+    fake_disk = lambda _p: _DiskUsage(total=64 * gb, used=16 * gb, free=48 * gb)
+
+    sample = collect_host_metrics(
+        proc_root=proc,
+        disk_path=tmp_path,
+        prev_cpu_times=(1000, 500),
+        disk_usage_fn=fake_disk,
+        clock=lambda: 1_700_000_000.0,
+    )
     assert sample["timestamp"] == 1_700_000_000.0
     assert sample["degraded"] is False
     assert sample["load_1m"] == 0.42
@@ -72,15 +100,112 @@ def test_collect_host_metrics_from_fake_proc(tmp_path: Path) -> None:
     assert sample["mem_available_mb"] == 6000.0
     assert sample["mem_used_mb"] == 2000.0
     assert sample["mem_used_pct"] == 25.0
+    # total=2000, idle=800; delta_total=1000, delta_idle=300 => busy=70%
+    assert sample["cpu_pct"] == 70.0
+    assert sample["disk_used_pct"] == 25.0
+    assert sample["disk_free_gb"] == 48.0
+
+
+def test_host_metrics_collector_tracks_cpu_delta(tmp_path: Path) -> None:
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    (proc / "loadavg").write_text("0.10 0.10 0.10 1/100 10\n", encoding="utf-8")
+    (proc / "uptime").write_text("100.0 200.0\n", encoding="utf-8")
+    (proc / "meminfo").write_text("MemTotal: 4096000 kB\nMemAvailable: 2048000 kB\n", encoding="utf-8")
+    (proc / "stat").write_text("cpu  100 0 0 300 0 0 0 0\n", encoding="utf-8")
+
+    collector = HostMetricsCollector(
+        proc_root=proc,
+        disk_path=tmp_path,
+        disk_usage_fn=lambda _p: _DiskUsage(total=100, used=40, free=60),
+        clock=lambda: 100.0,
+    )
+    first = collector()
+    assert first["cpu_pct"] is None
+
+    (proc / "stat").write_text("cpu  160 0 20 320 0 0 0 0\n", encoding="utf-8")
+    second = collector()
+    # delta_total=100, delta_idle=20 => 80%
+    assert second["cpu_pct"] == 80.0
 
 
 def test_collect_host_metrics_degrades_gracefully_when_proc_missing(tmp_path: Path) -> None:
-    sample = collect_host_metrics(proc_root=tmp_path / "nonexistent", clock=lambda: 100.0)
+    def fail_disk(_p: Path) -> _DiskUsage:
+        raise OSError("no disk")
+
+    sample = collect_host_metrics(
+        proc_root=tmp_path / "nonexistent",
+        disk_path=tmp_path,
+        disk_usage_fn=fail_disk,
+        clock=lambda: 100.0,
+    )
     assert sample["timestamp"] == 100.0
     assert sample["degraded"] is True
     assert sample["load_1m"] is None
     assert sample["mem_used_pct"] is None
     assert sample["uptime_sec"] is None
+    assert sample["cpu_pct"] is None
+    assert sample["disk_used_pct"] is None
+    assert sample["disk_free_gb"] is None
+
+
+def test_collect_top_processes_sorted_and_graceful(tmp_path: Path) -> None:
+    assert collect_top_processes(proc_root=tmp_path / "absent", limit=10) == []
+
+    proc = tmp_path / "proc"
+    proc.mkdir()
+
+    # 非 PID 目录必须忽略
+    (proc / "self").mkdir()
+    (proc / "net").mkdir()
+
+    # 进程 101：python3，RSS 128 MB
+    p101 = proc / "101"
+    p101.mkdir()
+    (p101 / "comm").write_text("python3\n", encoding="utf-8")
+    (p101 / "status").write_text(
+        "Name:\tpython3\nState:\tS (sleeping)\nVmRSS:\t  131072 kB\nThreads:\t4\n",
+        encoding="utf-8",
+    )
+
+    # 进程 202：tailscaled，RSS 256 MB
+    p202 = proc / "202"
+    p202.mkdir()
+    (p202 / "status").write_text(
+        "Name:\ttailscaled\nState:\tR (running)\nVmRSS:\t  262144 kB\nThreads:\t12\n",
+        encoding="utf-8",
+    )
+
+    # 进程 303：缺少 status 但有 comm 与 stat（优雅兜底）
+    p303 = proc / "303"
+    p303.mkdir()
+    (p303 / "comm").write_text("kworker\n", encoding="utf-8")
+    (p303 / "stat").write_text("303 (kworker) I 2 0 0 0 -1 0\n", encoding="utf-8")
+
+    # 进程 404：目录存在但无可读文件（模拟已退出进程）
+    (proc / "404").mkdir()
+
+    top2 = collect_top_processes(proc_root=proc, limit=2)
+    assert len(top2) == 2
+    assert top2[0] == {
+        "pid": 202,
+        "name": "tailscaled",
+        "state": "R",
+        "rss_mb": 256.0,
+        "threads": 12,
+    }
+    assert top2[1] == {
+        "pid": 101,
+        "name": "python3",
+        "state": "S",
+        "rss_mb": 128.0,
+        "threads": 4,
+    }
+
+    all_procs = collect_top_processes(proc_root=proc, limit=10)
+    assert [p["pid"] for p in all_procs] == [202, 101, 303]
+    assert all_procs[2]["rss_mb"] == 0.0
+    assert all_procs[2]["state"] == "I"
 
 
 def test_format_sse_event() -> None:
@@ -89,7 +214,7 @@ def test_format_sse_event() -> None:
     assert lines[0] == "id: 7"
     assert lines[1] == "event: metric"
     assert lines[2].startswith("data: ")
-    assert json.loads(lines[2][len("data: "):]) == {"load_1m": 0.5, "ok": True}
+    assert json.loads(lines[2][len("data: ") :]) == {"load_1m": 0.5, "ok": True}
     assert frame.endswith("\n\n")
 
     sanitized = format_sse_event("bad\nevent", {"x": 1})

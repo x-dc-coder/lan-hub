@@ -1,4 +1,4 @@
-"""最小配置与安全边界骨架（纯标准库，严禁硬编码密钥/密码）。"""
+"""最小配置与安全边界（纯标准库，默认纯内网免登录 HTTP 模式）。"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 DEFAULT_BIND_HOST = "127.0.0.1"
 DEFAULT_BIND_PORT = 8443
+DEFAULT_AUTH_MODE = "none"
 
 # 避开云端 monitor-panel 历史自动扫描网段 10000-19999
 RESERVED_SCAN_PORT_START = 10000
@@ -23,28 +24,13 @@ DEFAULT_UPSNAP_URL = "http://127.0.0.1:8090"
 DEFAULT_UPSNAP_WAKE_PATH_TEMPLATE = "/api/upsnap/wake/{upsnap_id}"
 DEFAULT_WOL_BROADCAST_IP = "255.255.255.255"
 DEFAULT_TAILSCALE_EXPECTED_VERSION = "1.106.6"
-DEFAULT_SESSION_TTL_SEC = 86400
 
 # SD 卡零写放大约束：监控指标仅驻留内存 Ring Buffer
 DEFAULT_METRICS_RETENTION_SEC = 3600
 DEFAULT_METRICS_INTERVAL_SEC = 10
-
-MIN_ADMIN_PASSWORD_LEN = 12
-MIN_SESSION_SECRET_LEN = 24
-
-_FORBIDDEN_PLACEHOLDERS = frozenset(
-    {
-        "admin",
-        "changeme",
-        "change-me",
-        "default",
-        "example",
-        "password",
-        "placeholder",
-        "secret",
-        "todo",
-    }
-)
+DEFAULT_PROCESS_TOP_N = 15
+DEFAULT_TELEMETRY_TIMEOUT_SEC = 3.0
+DEFAULT_PING_TIMEOUT_SEC = 5.0
 
 
 class ConfigError(ValueError):
@@ -67,18 +53,25 @@ def _parse_int(raw: str, name: str) -> int:
         raise ConfigError(f"{name} 必须是整数，当前值：{raw!r}") from exc
 
 
-def validate_secret(value: str | None, name: str, min_length: int) -> None:
-    """拒绝空值、占位符和过短口令/会话密钥。"""
-    if value is None or not value.strip():
-        raise ConfigError(f"{name} 不能为空，请通过环境变量显式注入")
-    cleaned = value.strip()
-    lowered = cleaned.lower()
-    if lowered in _FORBIDDEN_PLACEHOLDERS or (
-        cleaned.startswith("<") and cleaned.endswith(">")
-    ):
-        raise ConfigError(f"{name} 不能使用占位符或弱默认词")
-    if len(cleaned) < min_length:
-        raise ConfigError(f"{name} 长度不能少于 {min_length} 位")
+def _parse_float(raw: str, name: str) -> float:
+    try:
+        return float(raw.strip())
+    except ValueError as exc:
+        raise ConfigError(f"{name} 必须是数值，当前值：{raw!r}") from exc
+
+
+def validate_auth_mode(mode: str) -> str:
+    """第一期仅支持纯内网免登录（none），为后续 Casdoor OIDC 接入保留边界。"""
+    normalized = mode.strip().lower()
+    if normalized == "none":
+        return normalized
+    if normalized == "casdoor":
+        raise ConfigError(
+            "Casdoor OIDC 鉴权尚未启用，第一期纯内网模式请保持 LAN_HUB_AUTH_MODE=none"
+        )
+    raise ConfigError(
+        f"LAN_HUB_AUTH_MODE 第一期仅支持 'none'（后续规划对接 'casdoor'），当前值：{mode!r}"
+    )
 
 
 def validate_bind_port(port: int) -> int:
@@ -134,13 +127,14 @@ def validate_ipv4_address(value: str, name: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class HubConfig:
-    """lan-hub 运行配置（不包含任何硬编码凭据）。"""
+    """lan-hub 运行配置（第一期纯内网 HTTP 免登录，零自研账号/口令）。"""
 
     host: str = DEFAULT_BIND_HOST
     port: int = DEFAULT_BIND_PORT
-    tls_enabled: bool = True
+    tls_enabled: bool = False
     tls_cert_path: Path | None = None
     tls_key_path: Path | None = None
+    auth_mode: str = DEFAULT_AUTH_MODE
     inventory_path: Path = DEFAULT_INVENTORY_PATH
     devices_path: Path = DEFAULT_DEVICES_PATH
     dnsmasq_leases_path: Path = DEFAULT_DNSMASQ_LEASES_PATH
@@ -148,11 +142,11 @@ class HubConfig:
     upsnap_wake_path_template: str = DEFAULT_UPSNAP_WAKE_PATH_TEMPLATE
     wol_broadcast_ip: str = DEFAULT_WOL_BROADCAST_IP
     tailscale_expected_version: str = DEFAULT_TAILSCALE_EXPECTED_VERSION
-    session_ttl_sec: int = DEFAULT_SESSION_TTL_SEC
     metrics_retention_sec: int = DEFAULT_METRICS_RETENTION_SEC
     metrics_interval_sec: int = DEFAULT_METRICS_INTERVAL_SEC
-    admin_password: str | None = None
-    session_secret: str | None = None
+    process_top_n: int = DEFAULT_PROCESS_TOP_N
+    telemetry_timeout_sec: float = DEFAULT_TELEMETRY_TIMEOUT_SEC
+    ping_timeout_sec: float = DEFAULT_PING_TIMEOUT_SEC
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> HubConfig:
@@ -160,12 +154,14 @@ class HubConfig:
         env = os.environ if environ is None else environ
         cert_raw = env.get("LAN_HUB_TLS_CERT", "").strip()
         key_raw = env.get("LAN_HUB_TLS_KEY", "").strip()
+        auth_raw = env["LAN_HUB_AUTH_MODE"] if "LAN_HUB_AUTH_MODE" in env else DEFAULT_AUTH_MODE
         return cls(
             host=env.get("LAN_HUB_HOST", DEFAULT_BIND_HOST).strip() or DEFAULT_BIND_HOST,
             port=_parse_int(env.get("LAN_HUB_PORT", str(DEFAULT_BIND_PORT)), "LAN_HUB_PORT"),
-            tls_enabled=_parse_bool(env.get("LAN_HUB_TLS_ENABLED", "true"), "LAN_HUB_TLS_ENABLED"),
+            tls_enabled=_parse_bool(env.get("LAN_HUB_TLS_ENABLED", "false"), "LAN_HUB_TLS_ENABLED"),
             tls_cert_path=Path(cert_raw) if cert_raw else None,
             tls_key_path=Path(key_raw) if key_raw else None,
+            auth_mode=auth_raw,
             inventory_path=Path(
                 env.get("LAN_HUB_INVENTORY_PATH", str(DEFAULT_INVENTORY_PATH)).strip()
             ),
@@ -191,10 +187,6 @@ class HubConfig:
                     DEFAULT_TAILSCALE_EXPECTED_VERSION,
                 ).strip()
             ),
-            session_ttl_sec=_parse_int(
-                env.get("LAN_HUB_SESSION_TTL_SEC", str(DEFAULT_SESSION_TTL_SEC)),
-                "LAN_HUB_SESSION_TTL_SEC",
-            ),
             metrics_retention_sec=_parse_int(
                 env.get("LAN_HUB_METRICS_RETENTION_SEC", str(DEFAULT_METRICS_RETENTION_SEC)),
                 "LAN_HUB_METRICS_RETENTION_SEC",
@@ -203,36 +195,46 @@ class HubConfig:
                 env.get("LAN_HUB_METRICS_INTERVAL_SEC", str(DEFAULT_METRICS_INTERVAL_SEC)),
                 "LAN_HUB_METRICS_INTERVAL_SEC",
             ),
-            admin_password=env.get("LAN_HUB_ADMIN_PASSWORD"),
-            session_secret=env.get("LAN_HUB_SESSION_SECRET"),
+            process_top_n=_parse_int(
+                env.get("LAN_HUB_PROCESS_TOP_N", str(DEFAULT_PROCESS_TOP_N)),
+                "LAN_HUB_PROCESS_TOP_N",
+            ),
+            telemetry_timeout_sec=_parse_float(
+                env.get("LAN_HUB_TELEMETRY_TIMEOUT_SEC", str(DEFAULT_TELEMETRY_TIMEOUT_SEC)),
+                "LAN_HUB_TELEMETRY_TIMEOUT_SEC",
+            ),
+            ping_timeout_sec=_parse_float(
+                env.get("LAN_HUB_PING_TIMEOUT_SEC", str(DEFAULT_PING_TIMEOUT_SEC)),
+                "LAN_HUB_PING_TIMEOUT_SEC",
+            ),
         )
 
-    def validate(self, *, require_secrets: bool = True) -> None:
-        """校验端口、回环上游、TLS 与凭据安全边界。"""
+    def validate(self) -> None:
+        """校验端口、鉴权模式、回环上游、TLS 与采样/探测超时边界。"""
         validate_bind_port(self.port)
+        validate_auth_mode(self.auth_mode)
         validate_loopback_url(self.upsnap_url)
         validate_wake_path_template(self.upsnap_wake_path_template)
         validate_ipv4_address(self.wol_broadcast_ip, "LAN_HUB_WOL_BROADCAST_IP")
-        if self.session_ttl_sec <= 0:
-            raise ConfigError("LAN_HUB_SESSION_TTL_SEC 必须大于 0")
         if self.metrics_interval_sec <= 0:
             raise ConfigError("LAN_HUB_METRICS_INTERVAL_SEC 必须大于 0")
         if self.metrics_retention_sec < self.metrics_interval_sec:
             raise ConfigError(
                 "LAN_HUB_METRICS_RETENTION_SEC 不能小于 LAN_HUB_METRICS_INTERVAL_SEC"
             )
+        if not (1 <= self.process_top_n <= 100):
+            raise ConfigError(
+                f"LAN_HUB_PROCESS_TOP_N 必须在 1..100 之间，当前值：{self.process_top_n}"
+            )
+        if not (0.0 < self.telemetry_timeout_sec <= 30.0):
+            raise ConfigError(
+                "LAN_HUB_TELEMETRY_TIMEOUT_SEC 必须在 (0, 30] 秒之间"
+            )
+        if not (0.0 < self.ping_timeout_sec <= 30.0):
+            raise ConfigError(
+                "LAN_HUB_PING_TIMEOUT_SEC 必须在 (0, 30] 秒之间"
+            )
         if self.tls_enabled and (self.tls_cert_path is None or self.tls_key_path is None):
             raise ConfigError(
                 "启用 TLS 时必须同时配置 LAN_HUB_TLS_CERT 与 LAN_HUB_TLS_KEY"
-            )
-        if require_secrets:
-            validate_secret(
-                self.admin_password,
-                "LAN_HUB_ADMIN_PASSWORD",
-                MIN_ADMIN_PASSWORD_LEN,
-            )
-            validate_secret(
-                self.session_secret,
-                "LAN_HUB_SESSION_SECRET",
-                MIN_SESSION_SECRET_LEN,
             )

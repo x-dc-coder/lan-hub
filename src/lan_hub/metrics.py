@@ -1,4 +1,4 @@
-"""线程安全内存 RingBuffer、Linux /proc 只读采样与 SSE 帧格式化。"""
+"""线程安全内存 RingBuffer、Linux /proc 只读资源与进程采集及 SSE 帧格式化。"""
 
 from __future__ import annotations
 
@@ -6,12 +6,14 @@ from collections import deque
 from collections.abc import Callable
 import json
 from pathlib import Path
+import shutil
 import sys
 import threading
 import time
 from typing import Any, Generic, TypeVar
 
 T = TypeVar("T")
+DiskUsageFn = Callable[[Path], Any]
 
 
 class RingBuffer(Generic[T]):
@@ -71,6 +73,61 @@ def _read_uptime(proc_root: Path) -> float | None:
         return None
 
 
+def read_cpu_times(proc_root: Path = Path("/proc")) -> tuple[int, int] | None:
+    """读取 /proc/stat 第一行汇总 CPU (total, idle) ticks；非 Linux 或缺失返回 None。"""
+    try:
+        text = (proc_root / "stat").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if not line.startswith("cpu "):
+            continue
+        parts = line.split()[1:]
+        if len(parts) < 4:
+            return None
+        try:
+            values = [int(p) for p in parts]
+        except ValueError:
+            return None
+        idle = values[3] + (values[4] if len(values) > 4 else 0)
+        total = sum(values)
+        return total, idle
+    return None
+
+
+def compute_cpu_pct(
+    prev: tuple[int, int] | None,
+    curr: tuple[int, int] | None,
+) -> float | None:
+    """根据两次 CPU (total, idle) 采样增量计算 CPU 使用率百分比。"""
+    if prev is None or curr is None:
+        return None
+    delta_total = curr[0] - prev[0]
+    delta_idle = curr[1] - prev[1]
+    if delta_total <= 0 or delta_idle < 0:
+        return None
+    busy = max(0, delta_total - delta_idle)
+    return round(min(100.0, (busy / delta_total) * 100.0), 1)
+
+
+def _read_disk_usage(
+    disk_path: Path,
+    disk_usage_fn: DiskUsageFn,
+) -> tuple[float | None, float | None]:
+    try:
+        usage = disk_usage_fn(disk_path)
+    except OSError:
+        return None, None
+    total = float(getattr(usage, "total", 0) or 0)
+    used = float(getattr(usage, "used", 0) or 0)
+    free = float(getattr(usage, "free", 0) or 0)
+    if total <= 0:
+        return None, None
+    used_pct = round(min(100.0, max(0.0, (used / total) * 100.0)), 1)
+    free_gb = round(max(0.0, free) / (1024.0 ** 3), 2)
+    return used_pct, free_gb
+
+
 def _read_meminfo(
     proc_root: Path,
 ) -> tuple[float | None, float | None, float | None, float | None]:
@@ -114,18 +171,25 @@ def _read_meminfo(
 def collect_host_metrics(
     proc_root: Path = Path("/proc"),
     *,
+    disk_path: Path = Path("/"),
+    prev_cpu_times: tuple[int, int] | None = None,
+    disk_usage_fn: DiskUsageFn = shutil.disk_usage,
     clock: Callable[[], float] = time.time,
 ) -> dict[str, Any]:
-    """只读采集主机负载、内存与运行时长；非 Linux 或 /proc 缺失时返回降级快照。"""
+    """只读采集主机 CPU/负载/内存/磁盘与运行时长；非 Linux 或 /proc 缺失时优雅降级。"""
     load_1m, load_5m, load_15m = _read_loadavg(proc_root)
     uptime_sec = _read_uptime(proc_root)
     mem_total_mb, mem_used_mb, mem_available_mb, mem_used_pct = _read_meminfo(proc_root)
+    curr_cpu_times = read_cpu_times(proc_root)
+    cpu_pct = compute_cpu_pct(prev_cpu_times, curr_cpu_times)
+    disk_used_pct, disk_free_gb = _read_disk_usage(disk_path, disk_usage_fn)
 
     degraded = any(value is None for value in (load_1m, uptime_sec, mem_total_mb))
     return {
         "timestamp": round(clock(), 3),
         "platform": sys.platform,
         "degraded": degraded,
+        "cpu_pct": cpu_pct,
         "load_1m": load_1m,
         "load_5m": load_5m,
         "load_15m": load_15m,
@@ -134,7 +198,127 @@ def collect_host_metrics(
         "mem_used_mb": mem_used_mb,
         "mem_available_mb": mem_available_mb,
         "mem_used_pct": mem_used_pct,
+        "disk_used_pct": disk_used_pct,
+        "disk_free_gb": disk_free_gb,
     }
+
+
+class HostMetricsCollector:
+    """带线程安全 CPU 增量基线的本机指标采集器。"""
+
+    def __init__(
+        self,
+        proc_root: Path = Path("/proc"),
+        *,
+        disk_path: Path = Path("/"),
+        disk_usage_fn: DiskUsageFn = shutil.disk_usage,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._proc_root = proc_root
+        self._disk_path = disk_path
+        self._disk_usage_fn = disk_usage_fn
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._prev_cpu_times: tuple[int, int] | None = None
+
+    def __call__(self) -> dict[str, Any]:
+        curr_cpu = read_cpu_times(self._proc_root)
+        with self._lock:
+            prev_cpu = self._prev_cpu_times
+            if curr_cpu is not None:
+                self._prev_cpu_times = curr_cpu
+        return collect_host_metrics(
+            self._proc_root,
+            disk_path=self._disk_path,
+            prev_cpu_times=prev_cpu,
+            disk_usage_fn=self._disk_usage_fn,
+            clock=self._clock,
+        )
+
+
+def _read_proc_status(pid_dir: Path) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    try:
+        text = (pid_dir / "status").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return fields
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, rest = line.split(":", 1)
+        fields[key.strip()] = rest.strip()
+    return fields
+
+
+def _read_proc_comm(pid_dir: Path) -> str:
+    try:
+        return (pid_dir / "comm").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def _read_proc_stat_state(pid_dir: Path) -> str:
+    try:
+        text = (pid_dir / "stat").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+    # /proc/<pid>/stat 格式为 "pid (comm) state ..."
+    end_paren = text.rfind(")")
+    if end_paren == -1:
+        return ""
+    tail = text[end_paren + 1 :].strip().split()
+    return tail[0][:1] if tail else ""
+
+
+def _parse_int_leading(raw: str | None, default: int = 0) -> int:
+    if not raw:
+        return default
+    first = raw.split()[0]
+    try:
+        return int(first)
+    except ValueError:
+        return default
+
+
+def collect_top_processes(
+    proc_root: Path = Path("/proc"),
+    limit: int = 15,
+) -> list[dict[str, Any]]:
+    """纯标准库只读解析 /proc/<pid>/{comm,stat,status}，按 rss_mb 降序返回前 N 条。"""
+    max_items = max(1, int(limit))
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return []
+
+    processes: list[dict[str, Any]] = []
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        status = _read_proc_status(entry)
+        name = status.get("Name") or _read_proc_comm(entry)
+        state_raw = status.get("State", "")
+        state = state_raw.split()[0][:1] if state_raw else _read_proc_stat_state(entry)
+
+        # 进程在扫描过程中可能已退出或权限受限，跳过不报错
+        if not name and not state:
+            continue
+
+        rss_kb = _parse_int_leading(status.get("VmRSS"), default=0)
+        threads = _parse_int_leading(status.get("Threads"), default=1)
+        processes.append(
+            {
+                "pid": pid,
+                "name": name or f"pid-{pid}",
+                "state": state or "?",
+                "rss_mb": round(max(0, rss_kb) / 1024.0, 1),
+                "threads": max(0, threads),
+            }
+        )
+
+    processes.sort(key=lambda item: (-item["rss_mb"], item["pid"]))
+    return processes[:max_items]
 
 
 def format_sse_event(

@@ -1,11 +1,10 @@
-"""主动控制动作：WOL 魔术包、回环 UpSnap 适配与 TailRemote 端口就绪探测。"""
+"""主动控制动作：局域网 WOL 魔术包与可选本机回环 UpSnap 适配。"""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 import ipaddress
 import socket
-import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -21,7 +20,6 @@ from lan_hub.devices import DeviceRecord, normalize_mac_optional
 
 HttpTransport = Callable[[str, str, float], tuple[int, str]]
 WolSender = Callable[[str, str, int], dict[str, Any]]
-TcpConnector = Callable[[str, int, float], Any]
 
 
 class ActionError(RuntimeError):
@@ -50,7 +48,7 @@ def send_wol_udp(
     *,
     socket_factory: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
-    """通过 UDP 广播发送标准 102 字节 WOL 魔术包（无 UpSnap 场景兜底）。"""
+    """通过标准库 UDP 广播发送 102 字节 WOL 魔术包（零外部依赖）。"""
     normalized = normalize_mac(mac)
     try:
         ipaddress.IPv4Address(broadcast_ip.strip())
@@ -101,7 +99,7 @@ def _default_http_transport(method: str, url: str, timeout_sec: float) -> tuple[
 
 
 class UpSnapClient:
-    """仅允许回环地址的 UpSnap WOL 客户端（支持未配 upsnap_id 时回退 UDP WOL）。"""
+    """WOL 唤醒调度器：已配 upsnap_id 时走回环 UpSnap，否则直接发原生 102B UDP 魔术包。"""
 
     def __init__(
         self,
@@ -157,50 +155,3 @@ class UpSnapClient:
             }
 
         raise ActionError(f"设备 {device.device_id} 未配置 upsnap_id 或 mac，无法执行唤醒")
-
-
-def probe_desktop_status(
-    host: str,
-    port: int = 7444,
-    timeout: float = 1.5,
-    *,
-    connector: TcpConnector | None = None,
-    clock: Callable[[], float] = time.monotonic,
-) -> dict[str, Any]:
-    """TCP 探测目标机 TailRemote 端口就绪状态。"""
-    cleaned_host = host.strip()
-    if not cleaned_host:
-        return {
-            "reachable": False,
-            "host": host,
-            "port": int(port),
-            "latency_ms": None,
-            "error": "目标主机地址为空",
-        }
-
-    connect_fn = (
-        (lambda h, p, t: socket.create_connection((h, p), timeout=t))
-        if connector is None
-        else connector
-    )
-    start = clock()
-    try:
-        conn = connect_fn(cleaned_host, int(port), float(timeout))
-        elapsed_ms = round(max(0.0, (clock() - start) * 1000.0), 2)
-        with conn:
-            pass
-    except OSError as exc:
-        return {
-            "reachable": False,
-            "host": cleaned_host,
-            "port": int(port),
-            "latency_ms": None,
-            "error": str(exc) or exc.__class__.__name__,
-        }
-    return {
-        "reachable": True,
-        "host": cleaned_host,
-        "port": int(port),
-        "latency_ms": elapsed_ms,
-        "error": None,
-    }

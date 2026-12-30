@@ -1,4 +1,4 @@
-"""lan-hub：部署于 dc-pi:8443 的局域网本地中控面板包。"""
+"""lan-hub：部署于树莓派 dc-pi Tailscale/局域网内网的极简本地面板。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ def build_parser() -> argparse.ArgumentParser:
     """构建命令行解析器，支持 --version、--check-config 与 serve 子命令。"""
     parser = argparse.ArgumentParser(
         prog="lan-hub",
-        description="部署于 dc-pi:8443 的局域网本地中控面板",
+        description="部署于 dc-pi 内网/Tailnet 的极简本地监控与 WOL 面板",
     )
     parser.add_argument(
         "--version",
@@ -27,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="从环境变量加载并校验配置边界后退出",
     )
     subparsers = parser.add_subparsers(dest="command")
-    subparsers.add_parser("serve", help="启动 HTTP/SSE 本地控制面服务")
+    subparsers.add_parser("serve", help="启动 HTTP/SSE 内网本地面板服务")
     return parser
 
 
@@ -48,7 +48,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         print(
             f"[config-ok] bind={config.host}:{config.port} "
-            f"tls={config.tls_enabled} upsnap={config.upsnap_url}"
+            f"tls={config.tls_enabled} auth_mode={config.auth_mode} "
+            f"upsnap={config.upsnap_url}"
         )
         return 0
 

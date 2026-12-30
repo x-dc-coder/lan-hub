@@ -1,11 +1,20 @@
-"""tailnet 模块单元测试：双层白名单脱敏、路径分类、版本基线对照与故障降级。"""
+"""tailnet 模块单元测试：双层白名单脱敏、路径分类、按需 tailscale ping 与故障降级。"""
 
 from __future__ import annotations
 
 import json
 import subprocess
 
-from lan_hub.tailnet import TailnetClient, assert_no_sensitive_keys, classify_connection_path
+import pytest
+
+from lan_hub.tailnet import (
+    TailnetClient,
+    assert_no_sensitive_keys,
+    classify_connection_path,
+    parse_tailscale_ping_output,
+    ping_tailnet_peer,
+    validate_ping_target,
+)
 
 
 def _sample_tailscale_json(version: str = "1.106.6-t123456") -> str:
@@ -93,7 +102,6 @@ def test_tailnet_status_double_whitelist_sanitizes_all_keys() -> None:
     assert by_host["desktop-jwd"]["path_type"] == "peer_relay"
     assert by_host["gpu220"]["path_type"] == "derp"
 
-    # 严格断言：序列化全文中绝不含任何敏感 key 字段或前缀
     assert_no_sensitive_keys(status)
     dumped = json.dumps(status).lower()
     for forbidden in ("nodekey", "publickey", "machinekey", "privkey", "mkey:"):
@@ -120,3 +128,73 @@ def test_tailnet_version_mismatch_and_failure_degradation() -> None:
     timed_out = TailnetClient(runner=raise_timeout).get_status()
     assert timed_out["available"] is False
     assert "超时" in timed_out["error"]
+
+
+@pytest.mark.parametrize("good_target", ["100.64.0.10", "fd7a:115c:a1e0::1", "desktop-dc", "gpu220.tail.local"])
+def test_validate_ping_target_accepts_valid_inputs(good_target: str) -> None:
+    assert validate_ping_target(good_target) == good_target
+
+
+@pytest.mark.parametrize("bad_target", ["", "-c", "100.64.0.10;id", "host name", "host'quote", "a" * 64])
+def test_validate_ping_target_rejects_injection(bad_target: str) -> None:
+    with pytest.raises(ValueError):
+        validate_ping_target(bad_target)
+
+
+def test_parse_tailscale_ping_output_direct_relay_and_derp() -> None:
+    direct = parse_tailscale_ping_output(
+        "pong from desktop-dc (100.64.0.10) via DERP(sha) in 35ms\n"
+        "pong from desktop-dc (100.64.0.10) via 192.168.220.10:41641 in 1.2ms\n"
+        "pong from desktop-dc (100.64.0.10) via 192.168.220.10:41641 in 2.8ms\n"
+    )
+    assert direct["path_type"] == "direct"
+    assert direct["via"] == "192.168.220.10:41641"
+    assert direct["min_ms"] == 1.2
+    assert direct["max_ms"] == 35.0
+    assert direct["avg_ms"] == 13.0
+    assert len(direct["samples_ms"]) == 3
+
+    relay = parse_tailscale_ping_output(
+        "pong from desktop-jwd (100.64.0.11) via peer-relay(100.64.0.99:4000) in 18ms\n"
+    )
+    assert relay["path_type"] == "peer_relay"
+    assert relay["min_ms"] == 18.0
+
+    derp = parse_tailscale_ping_output(
+        "pong from gpu220 (100.64.0.22) via DERP(sha) in 42.5ms\n"
+    )
+    assert derp["path_type"] == "derp"
+    assert derp["avg_ms"] == 42.5
+
+
+def test_ping_tailnet_peer_success_and_errors() -> None:
+    recorded_cmds: list[tuple[list[str], float]] = []
+
+    def fake_runner(cmd: list[str], timeout: float) -> tuple[int, str, str]:
+        recorded_cmds.append((cmd, timeout))
+        return (
+            0,
+            "pong from desktop-dc (100.64.0.10) via 192.168.220.10:41641 in 2ms\n"
+            "pong from desktop-dc (100.64.0.10) via 192.168.220.10:41641 in 4ms\n",
+            "",
+        )
+
+    res = ping_tailnet_peer("100.64.0.10", count=2, timeout_sec=4.0, runner=fake_runner)
+    assert res["reachable"] is True
+    assert res["target"] == "100.64.0.10"
+    assert res["path_type"] == "direct"
+    assert res["min_ms"] == 2.0
+    assert res["avg_ms"] == 3.0
+    assert res["max_ms"] == 4.0
+    assert recorded_cmds == [(["tailscale", "ping", "--c", "2", "100.64.0.10"], 4.0)]
+    assert_no_sensitive_keys(res)
+
+    def raise_timeout(cmd: list[str], timeout: float) -> tuple[int, str, str]:
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
+
+    timed_out = ping_tailnet_peer("desktop-dc", count=3, timeout_sec=2.0, runner=raise_timeout)
+    assert timed_out["reachable"] is False
+    assert "超时" in timed_out["error"]
+
+    with pytest.raises(ValueError):
+        ping_tailnet_peer("-evil", runner=fake_runner)

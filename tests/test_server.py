@@ -1,4 +1,4 @@
-"""server 模块集成测试：鉴权红线、全部阶段 1 API/SSE 端点、静态页离线可用与零 access log。"""
+"""server 模块集成测试：纯内网免登录、三大核心 API/SSE、离线 UI 与禁用 access log。"""
 
 from __future__ import annotations
 
@@ -16,9 +16,7 @@ from lan_hub.actions import UpSnapClient
 from lan_hub.config import HubConfig
 from lan_hub.server import LanHubService
 from lan_hub.tailnet import TailnetClient, assert_no_sensitive_keys
-
-_TEST_PASS = "server-test-pass-987654"
-_TEST_SECRET = "server-test-hmac-secret-0123456789abcdef"
+from lan_hub.telemetry import TelemetryCollector
 
 
 class _ListHandler(logging.Handler):
@@ -46,13 +44,19 @@ def hub_env(tmp_path: Path) -> Iterator[tuple[LanHubService, int, _ListHandler, 
         json.dumps(
             {
                 "servers": {
+                    "dc-pi": {
+                        "name": "Raspberry Pi",
+                        "role": "router",
+                        "ip": "192.168.220.1",
+                        "tailnet_ip": "100.64.0.1",
+                    },
                     "desktop-dc": {
                         "name": "Desktop DC",
                         "role": "workstation",
                         "ip": "192.168.220.10",
                         "mac": "aa:bb:cc:dd:ee:01",
                         "tailnet_ip": "100.64.0.10",
-                    }
+                    },
                 }
             }
         ),
@@ -62,10 +66,13 @@ def hub_env(tmp_path: Path) -> Iterator[tuple[LanHubService, int, _ListHandler, 
     dev_yaml.write_text(
         """
 devices:
+  - device_id: dc-pi
+    telemetry_mode: local
   - device_id: desktop-dc
     upsnap_id: dc-upsnap-1
-    tailremote_url: https://desktop-dc.lan.dc-sy.cn:7444
-    capabilities: [wol, tailremote]
+    telemetry_mode: http_json
+    telemetry_url: http://192.168.220.10:18025/api/status
+    capabilities: [wol, monitor]
   - device_id: desktop-jwd
     name: Desktop JWD
     role: workstation
@@ -79,22 +86,30 @@ devices:
         host="127.0.0.1",
         port=_pick_free_port(),
         tls_enabled=False,
+        auth_mode="none",
         inventory_path=inv,
         devices_path=dev_yaml,
         dnsmasq_leases_path=tmp_path / "missing.leases",
         upsnap_url="http://127.0.0.1:8090",
         metrics_retention_sec=60,
         metrics_interval_sec=10,
-        admin_password=_TEST_PASS,
-        session_secret=_TEST_SECRET,
     )
     upsnap = UpSnapClient(
         "http://127.0.0.1:8090",
         transport=lambda method, url, timeout: wake_calls.append(f"{method} {url}") or (200, "{}"),
-        wol_sender=lambda mac, bcast, port: wake_calls.append(f"WOL {mac}") or {"ok": True, "packet_bytes": 102},
+        wol_sender=lambda mac, bcast, port: wake_calls.append(f"WOL {mac}")
+        or {"ok": True, "packet_bytes": 102},
     )
-    tailnet = TailnetClient(
-        runner=lambda cmd, timeout: (
+
+    def fake_ts_runner(cmd: list[str], timeout: float) -> tuple[int, str, str]:
+        if cmd[:2] == ["tailscale", "ping"]:
+            return (
+                0,
+                "pong from desktop-dc (100.64.0.10) via 192.168.220.10:41641 in 1.5ms\n"
+                "pong from desktop-dc (100.64.0.10) via 192.168.220.10:41641 in 2.5ms\n",
+                "",
+            )
+        return (
             0,
             json.dumps(
                 {
@@ -120,9 +135,48 @@ devices:
                 }
             ),
             "",
+        )
+
+    tailnet = TailnetClient(runner=fake_ts_runner, expected_version="1.106.6")
+    sample_metrics = {
+        "timestamp": 1_700_000_000.0,
+        "platform": "linux",
+        "degraded": False,
+        "cpu_pct": 14.2,
+        "load_1m": 0.25,
+        "load_5m": 0.20,
+        "load_15m": 0.15,
+        "uptime_sec": 3600.0,
+        "mem_total_mb": 4096.0,
+        "mem_used_mb": 1024.0,
+        "mem_available_mb": 3072.0,
+        "mem_used_pct": 25.0,
+        "disk_used_pct": 31.0,
+        "disk_free_gb": 44.2,
+    }
+    telemetry = TelemetryCollector(
+        host_metrics_collector=lambda: dict(sample_metrics),
+        process_collector=lambda limit: [
+            {"pid": 10, "name": "python3", "state": "S", "rss_mb": 64.5, "threads": 2}
+        ][:limit],
+        http_transport=lambda url, timeout: (
+            200,
+            json.dumps(
+                {
+                    "cpu_pct": 22.0,
+                    "mem_used_pct": 55.0,
+                    "load_1m": 0.8,
+                    "disk_used_pct": 40.0,
+                    "disk_free_gb": 100.0,
+                    "processes": [
+                        {"pid": 99, "name": "worker", "state": "R", "rss_mb": 512.0, "threads": 6}
+                    ],
+                }
+            ),
         ),
-        expected_version="1.106.6",
+        cache_ttl_sec=0.0,
     )
+
     log_handler = _ListHandler()
     logger = logging.getLogger(f"lan_hub.test.{id(tmp_path)}")
     logger.setLevel(logging.INFO)
@@ -133,26 +187,8 @@ devices:
         config,
         upsnap_client=upsnap,
         tailnet_client=tailnet,
-        desktop_prober=lambda host, port, timeout: {
-            "reachable": True,
-            "host": host,
-            "port": port,
-            "latency_ms": 3.2,
-            "error": None,
-        },
-        metrics_collector=lambda: {
-            "timestamp": 1_700_000_000.0,
-            "platform": "linux",
-            "degraded": False,
-            "load_1m": 0.25,
-            "load_5m": 0.20,
-            "load_15m": 0.15,
-            "uptime_sec": 3600.0,
-            "mem_total_mb": 4096.0,
-            "mem_used_mb": 1024.0,
-            "mem_available_mb": 3072.0,
-            "mem_used_pct": 25.0,
-        },
+        metrics_collector=lambda: dict(sample_metrics),
+        telemetry_collector=telemetry,
         logger=logger,
         start_sampler=False,
     )
@@ -172,7 +208,6 @@ def _request(
     path: str,
     *,
     body: dict[str, Any] | None = None,
-    cookie: str | None = None,
 ) -> tuple[int, http.client.HTTPMessage, str]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)
     headers: dict[str, str] = {}
@@ -180,8 +215,6 @@ def _request(
     if body is not None:
         payload_bytes = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    if cookie is not None:
-        headers["Cookie"] = cookie
     try:
         conn.request(method, path, body=payload_bytes, headers=headers)
         resp = conn.getresponse()
@@ -191,126 +224,119 @@ def _request(
         conn.close()
 
 
-def test_public_endpoints_and_offline_index(hub_env: tuple[LanHubService, int, _ListHandler, list[str]]) -> None:
+def test_offline_index_and_healthz_auth_mode_none(
+    hub_env: tuple[LanHubService, int, _ListHandler, list[str]],
+) -> None:
     _, port, log_handler, _ = hub_env
     status, headers, body = _request(port, "GET", "/")
     assert status == 200
     assert "text/html" in headers.get("Content-Type", "")
+    assert headers.get("X-Lan-Hub-Auth-Mode") == "none"
     lowered = body.lower().replace("http://www.w3.org/2000/svg", "")
     assert "https://cdn" not in lowered
     assert "http://" not in lowered
     assert "https://" not in lowered
-    assert "lan-hub" in body
+    assert "loginform" not in lowered
+    assert "casdoor" in lowered
 
-    h_status, _, h_body = _request(port, "GET", "/healthz")
+    h_status, h_headers, h_body = _request(port, "GET", "/healthz")
     assert h_status == 200
+    assert h_headers.get("X-Lan-Hub-Auth-Mode") == "none"
     health = json.loads(h_body)
     assert health["status"] == "ok"
+    assert health["mode"] == "lan-only"
+    assert health["auth_mode"] == "none"
     assert health["metrics_points"] == 1
 
     # 禁用逐请求 HTTP access log
     assert not any("GET /" in msg or "GET /healthz" in msg for msg in log_handler.messages)
 
 
-@pytest.mark.parametrize(
-    ("method", "path"),
-    [
-        ("GET", "/api/v1/auth/me"),
-        ("POST", "/api/v1/auth/logout"),
-        ("GET", "/api/v1/devices"),
-        ("POST", "/api/v1/devices/desktop-dc/wake"),
-        ("GET", "/api/v1/devices/desktop-dc/desktop-status"),
-        ("GET", "/api/v1/tailnet/status"),
-        ("GET", "/api/v1/metrics/recent"),
-        ("GET", "/api/v1/metrics/stream?max_events=1"),
-    ],
-)
-def test_unauthenticated_api_returns_401(
+def test_removed_auth_and_tailremote_endpoints_return_404(
     hub_env: tuple[LanHubService, int, _ListHandler, list[str]],
-    method: str,
-    path: str,
 ) -> None:
     _, port, _, _ = hub_env
-    status, _, _ = _request(port, method, path)
-    assert status == 401
+    assert _request(port, "POST", "/api/v1/auth/login", body={"password": "x"})[0] == 404
+    assert _request(port, "GET", "/api/v1/auth/me")[0] == 404
+    assert _request(port, "POST", "/api/v1/auth/logout")[0] == 404
+    assert _request(port, "GET", "/api/v1/devices/desktop-dc/desktop-status")[0] == 404
 
 
-def test_authenticated_stage1_workflow_and_sse(
+def test_lan_only_core_endpoints_and_sse(
     hub_env: tuple[LanHubService, int, _ListHandler, list[str]],
 ) -> None:
     _, port, log_handler, wake_calls = hub_env
 
-    # 错误口令拒绝且日志不泄露口令明文
-    bad_status, _, _ = _request(port, "POST", "/api/v1/auth/login", body={"password": "wrong-password-1"})
-    assert bad_status == 401
-    assert any("login_failure" in msg for msg in log_handler.messages)
-    assert not any("wrong-password-1" in msg for msg in log_handler.messages)
-
-    # 正确登录并校验 Cookie 属性
-    ok_status, headers, _ = _request(port, "POST", "/api/v1/auth/login", body={"password": _TEST_PASS})
-    assert ok_status == 200
-    set_cookie = headers.get("Set-Cookie", "")
-    assert "HttpOnly" in set_cookie
-    assert "SameSite=Strict" in set_cookie
-    cookie_pair = set_cookie.split(";", 1)[0]
-
-    # /auth/me
-    me_status, _, me_body = _request(port, "GET", "/api/v1/auth/me", cookie=cookie_pair)
-    assert me_status == 200
-    assert json.loads(me_body)["username"] == "admin"
-
-    # /devices（租约缺失优雅标 unknown）
-    dev_status, _, dev_body = _request(port, "GET", "/api/v1/devices", cookie=cookie_pair)
+    # /devices 免登录直取
+    dev_status, dev_headers, dev_body = _request(port, "GET", "/api/v1/devices")
     assert dev_status == 200
+    assert dev_headers.get("X-Lan-Hub-Auth-Mode") == "none"
     dev_data = json.loads(dev_body)
     assert dev_data["lease_file_available"] is False
     by_id = {d["device_id"]: d for d in dev_data["devices"]}
+    assert by_id["dc-pi"]["telemetry_mode"] == "local"
     assert by_id["desktop-dc"]["lease_state"] == "unknown"
 
-    # /devices/{id}/wake：UpSnap + UDP 兜底 + 404
-    w1_status, _, w1_body = _request(port, "POST", "/api/v1/devices/desktop-dc/wake", cookie=cookie_pair)
+    # /nodes/telemetry 与 /nodes/{id}/telemetry
+    all_tel_status, _, all_tel_body = _request(port, "GET", "/api/v1/nodes/telemetry")
+    assert all_tel_status == 200
+    nodes = json.loads(all_tel_body)["nodes"]
+    nodes_by_id = {n["device_id"]: n for n in nodes}
+    assert nodes_by_id["dc-pi"]["status"] == "ok"
+    assert nodes_by_id["dc-pi"]["processes"][0]["name"] == "python3"
+    assert nodes_by_id["desktop-dc"]["status"] == "ok"
+    assert nodes_by_id["desktop-jwd"]["status"] == "unconfigured"
+
+    one_tel_status, _, one_tel_body = _request(port, "GET", "/api/v1/nodes/dc-pi/telemetry")
+    assert one_tel_status == 200
+    assert json.loads(one_tel_body)["metrics"]["cpu_pct"] == 14.2
+
+    miss_tel_status, _, _ = _request(port, "GET", "/api/v1/nodes/nonexistent/telemetry")
+    assert miss_tel_status == 404
+
+    # /devices/{id}/wake：UpSnap + UDP 兜底 + 404 + 审计日志
+    w1_status, _, w1_body = _request(port, "POST", "/api/v1/devices/desktop-dc/wake")
     assert w1_status == 200
     assert json.loads(w1_body)["method"] == "upsnap"
 
-    w2_status, _, w2_body = _request(port, "POST", "/api/v1/devices/desktop-jwd/wake", cookie=cookie_pair)
+    w2_status, _, w2_body = _request(port, "POST", "/api/v1/devices/desktop-jwd/wake")
     assert w2_status == 200
     assert json.loads(w2_body)["method"] == "udp_wol"
     assert len(wake_calls) == 2
+    assert any("wake_succeeded" in msg for msg in log_handler.messages)
 
-    w404_status, _, _ = _request(port, "POST", "/api/v1/devices/nonexistent/wake", cookie=cookie_pair)
+    w404_status, _, _ = _request(port, "POST", "/api/v1/devices/nonexistent/wake")
     assert w404_status == 404
 
-    # /devices/{id}/desktop-status
-    ds_status, _, ds_body = _request(
-        port, "GET", "/api/v1/devices/desktop-dc/desktop-status", cookie=cookie_pair
-    )
-    assert ds_status == 200
-    ds = json.loads(ds_body)
-    assert ds["reachable"] is True
-    assert ds["tailremote_url"] == "https://desktop-dc.lan.dc-sy.cn:7444"
-
     # /tailnet/status（零敏感键）
-    tn_status, _, tn_body = _request(port, "GET", "/api/v1/tailnet/status", cookie=cookie_pair)
+    tn_status, _, tn_body = _request(port, "GET", "/api/v1/tailnet/status")
     assert tn_status == 200
     tn = json.loads(tn_body)
     assert tn["version_match"] is True
     assert_no_sensitive_keys(tn)
 
-    # /metrics/recent
-    mr_status, _, mr_body = _request(port, "GET", "/api/v1/metrics/recent", cookie=cookie_pair)
+    # /tailnet/ping（正常探测 + 非法目标 400）
+    ping_status, _, ping_body = _request(
+        port, "POST", "/api/v1/tailnet/ping", body={"target": "100.64.0.10", "count": 2}
+    )
+    assert ping_status == 200
+    ping_res = json.loads(ping_body)
+    assert ping_res["reachable"] is True
+    assert ping_res["path_type"] == "direct"
+    assert ping_res["avg_ms"] == 2.0
+
+    bad_ping_status, _, _ = _request(
+        port, "POST", "/api/v1/tailnet/ping", body={"target": "bad;whoami"}
+    )
+    assert bad_ping_status == 400
+
+    # /metrics/recent 与 /metrics/stream?max_events=1
+    mr_status, _, mr_body = _request(port, "GET", "/api/v1/metrics/recent")
     assert mr_status == 200
     assert len(json.loads(mr_body)["points"]) == 1
 
-    # /metrics/stream?max_events=1（立即返回 snapshot SSE 帧并退出）
-    sse_status, sse_headers, sse_body = _request(
-        port, "GET", "/api/v1/metrics/stream?max_events=1", cookie=cookie_pair
-    )
+    sse_status, sse_headers, sse_body = _request(port, "GET", "/api/v1/metrics/stream?max_events=1")
     assert sse_status == 200
     assert "text/event-stream" in sse_headers.get("Content-Type", "")
     assert "event: snapshot" in sse_body
     assert "data: " in sse_body
-
-    # /auth/logout
-    out_status, out_headers, _ = _request(port, "POST", "/api/v1/auth/logout", cookie=cookie_pair)
-    assert out_status == 200
-    assert "Max-Age=0" in out_headers.get("Set-Cookie", "")

@@ -1,4 +1,4 @@
-"""devices 模块单元测试：inventory.json + devices.yaml + dnsmasq.leases 只读合并与降级。"""
+"""devices 模块单元测试：inventory.json + devices.yaml + dnsmasq.leases 只读合并与遥测字段。"""
 
 from __future__ import annotations
 
@@ -34,43 +34,52 @@ def test_parse_dnsmasq_leases_valid_and_missing(tmp_path: Path) -> None:
     assert leases[2]["lease_state"] == "active"
 
 
-def test_parse_devices_yaml_subset_and_json_compat() -> None:
+def test_parse_devices_yaml_subset_with_telemetry_fields() -> None:
     yaml_text = """
 # 局域网设备档案示例
 devices:
-  - device_id: desktop-dc
-    name: "Desktop DC"
-    role: workstation
-    ip: 192.168.220.10
-    mac: AA-BB-CC-DD-EE-01
-    desktop_port: 7444
-    tailremote_url: "https://desktop-dc.lan.dc-sy.cn:7444"
-    upsnap_id: "upsnap-dc-01"
-    capabilities: [wol, tailremote, gpu]
-  - device_id: desktop-jwd
-    name: Desktop JWD
-    role: workstation
-    ip: 192.168.220.11
-    mac: 22:33:44:55:66:77
+  - device_id: dc-pi
+    name: "Raspberry Pi"
+    role: router
+    ip: 192.168.220.1
+    telemetry_mode: local
+    capabilities: [monitor, tailnet]
+  - device_id: gpu220
+    name: GPU 220
+    role: gpu
+    ip: 192.168.220.22
+    mac: AA-BB-CC-DD-EE-22
+    telemetry_mode: http_json
+    telemetry_url: "http://192.168.220.22:18025/api/status"
     capabilities:
       - wol
-      - tailremote
+      - monitor
 """
     parsed = parse_devices_yaml(yaml_text)
     assert len(parsed) == 2
-    assert parsed[0]["device_id"] == "desktop-dc"
-    assert parsed[0]["desktop_port"] == 7444
-    assert parsed[0]["capabilities"] == ["wol", "tailremote", "gpu"]
-    assert parsed[1]["device_id"] == "desktop-jwd"
-    assert parsed[1]["capabilities"] == ["wol", "tailremote"]
+    assert parsed[0]["telemetry_mode"] == "local"
+    assert parsed[1]["telemetry_mode"] == "http_json"
+    assert parsed[1]["telemetry_url"] == "http://192.168.220.22:18025/api/status"
+    assert parsed[1]["capabilities"] == ["wol", "monitor"]
 
     json_parsed = parse_devices_yaml(
-        json.dumps({"devices": {"gpu220": {"name": "GPU 220", "ip": "192.168.220.22"}}})
+        json.dumps(
+            {
+                "devices": {
+                    "desktop-dc": {
+                        "name": "Desktop DC",
+                        "telemetry_mode": "ssh_readonly",
+                        "ssh_target": "lanhub@192.168.220.10",
+                    }
+                }
+            }
+        )
     )
-    assert json_parsed[0]["device_id"] == "gpu220"
+    assert json_parsed[0]["device_id"] == "desktop-dc"
+    assert json_parsed[0]["ssh_target"] == "lanhub@192.168.220.10"
 
 
-def test_load_devices_merges_servers_dict_and_enriches_leases(tmp_path: Path) -> None:
+def test_load_devices_merges_sources_and_telemetry_metadata(tmp_path: Path) -> None:
     inv = tmp_path / "inventory.json"
     inv.write_text(
         json.dumps(
@@ -98,15 +107,22 @@ def test_load_devices_merges_servers_dict_and_enriches_leases(tmp_path: Path) ->
     dev_yaml.write_text(
         """
 devices:
+  - device_id: dc-pi
+    telemetry_mode: local
   - device_id: gpu220
     upsnap_id: "gpu220-id"
+    telemetry_mode: http_json
+    telemetry_url: http://192.168.220.22:18025/api/status
     capabilities: [inference, wol]
   - device_id: desktop-dc
     name: Desktop DC
     role: workstation
     mac: aa:bb:cc:dd:ee:01
-    tailremote_url: https://desktop-dc.lan.dc-sy.cn:7444
-    upsnap_id: dc-id
+    telemetry_mode: ssh_readonly
+    ssh_target: lanhub@100.64.0.10
+  - device_id: bad-node
+    name: Bad Mode Node
+    telemetry_mode: unsupported_mode
 """,
         encoding="utf-8",
     )
@@ -120,16 +136,21 @@ devices:
     result = load_devices(inv, dev_yaml, leases, clock=lambda: 1000.0)
     assert result["lease_file_available"] is True
     by_id = {d["device_id"]: d for d in result["devices"]}
-    assert by_id["dc-pi"]["source"] == "inventory"
+    assert by_id["dc-pi"]["source"] == "inventory+devices.yaml"
+    assert by_id["dc-pi"]["telemetry_mode"] == "local"
     assert by_id["dc-pi"]["lease_state"] == "absent"
-    assert by_id["gpu220"]["source"] == "inventory+devices.yaml"
     assert by_id["gpu220"]["upsnap_id"] == "gpu220-id"
+    assert by_id["gpu220"]["telemetry_mode"] == "http_json"
+    assert by_id["gpu220"]["telemetry_url"] == "http://192.168.220.22:18025/api/status"
     assert set(by_id["gpu220"]["capabilities"]) == {"inference", "wol"}
     assert by_id["desktop-dc"]["ip"] == "192.168.220.10"
     assert by_id["desktop-dc"]["lease_state"] == "active"
-    assert by_id["desktop-dc"]["desktop_port"] == 7444
+    assert by_id["desktop-dc"]["telemetry_mode"] == "ssh_readonly"
+    assert by_id["desktop-dc"]["ssh_target"] == "lanhub@100.64.0.10"
+    assert by_id["bad-node"]["telemetry_mode"] == "none"
     assert by_id["lease-ccddeeff0011"]["source"] == "dnsmasq"
-    assert by_id["lease-ccddeeff0011"]["name"] == "printer"
+    assert by_id["lease-ccddeeff0011"]["telemetry_mode"] == "none"
+    assert "tailremote_url" not in by_id["desktop-dc"]
 
 
 def test_load_devices_handles_nodes_list_and_missing_leases(tmp_path: Path) -> None:
@@ -154,3 +175,4 @@ def test_load_devices_handles_nodes_list_and_missing_leases(tmp_path: Path) -> N
     assert len(result["devices"]) == 1
     assert result["devices"][0]["device_id"] == "gpu220"
     assert result["devices"][0]["lease_state"] == "unknown"
+    assert result["devices"][0]["telemetry_mode"] == "none"

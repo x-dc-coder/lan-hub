@@ -1,15 +1,26 @@
 # 复制为 /etc/lan-hub/devices.yaml，按实际局域网资产维护（敏感本地版请命名 devices.local.yaml）
+# 可选只读遥测来源字段：
+#   telemetry_mode: local | http_json | ssh_readonly | none
+#   telemetry_url:  仅 telemetry_mode=http_json 时使用（仅允许内网/Tailnet/回环，严禁 :18020/v1/*）
+#   ssh_target:     仅 telemetry_mode=ssh_readonly 时使用（如 user@100.64.0.10，固定只读采集）
 devices:
+  - device_id: dc-pi
+    name: Raspberry Pi (dc-pi)
+    role: router
+    ip: 192.168.220.1
+    tailnet_ip: 100.64.0.1
+    telemetry_mode: local
+    capabilities: [monitor, tailnet]
+
   - device_id: desktop-dc
     name: Desktop DC
     role: workstation
     ip: 192.168.220.10
     mac: 00:00:00:00:00:01
     tailnet_ip: 100.64.0.10
-    desktop_port: 7444
-    tailremote_url: "https://desktop-dc.lan.dc-sy.cn:7444"
-    upsnap_id: "replace-with-upsnap-id-dc"
-    capabilities: [wol, tailremote, gpu]
+    telemetry_mode: ssh_readonly
+    ssh_target: "lanhub@100.64.0.10"
+    capabilities: [wol, monitor]
 
   - device_id: desktop-jwd
     name: Desktop JWD
@@ -17,10 +28,8 @@ devices:
     ip: 192.168.220.11
     mac: 00:00:00:00:00:02
     tailnet_ip: 100.64.0.11
-    desktop_port: 7444
-    tailremote_url: "https://desktop-jwd.lan.dc-sy.cn:7444"
-    upsnap_id: "replace-with-upsnap-id-jwd"
-    capabilities: [wol, tailremote, gpu]
+    telemetry_mode: none
+    capabilities: [wol]
 
   - device_id: gpu220
     name: GPU 220
@@ -28,4 +37,6 @@ devices:
     ip: 192.168.220.22
     mac: 00:00:00:00:00:22
     tailnet_ip: 100.64.0.22
-    capabilities: [wol, inference, gpu]
+    telemetry_mode: http_json
+    telemetry_url: "http://192.168.220.22:18025/api/status"
+    capabilities: [wol, monitor]

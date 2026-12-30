@@ -1,19 +1,23 @@
-"""actions 模块单元测试：WOL 魔术包、UpSnap 回环强校验、UDP 兜底与 TailRemote 探测。"""
+"""actions 模块单元测试：WOL 魔术包、回环 UpSnap 适配与原生 UDP 兜底。"""
 
 from __future__ import annotations
 
 import pytest
 
+import lan_hub.actions as actions_mod
 from lan_hub.actions import (
     ActionError,
     UpSnapClient,
     build_wol_magic_packet,
     normalize_mac,
-    probe_desktop_status,
     send_wol_udp,
 )
 from lan_hub.config import ConfigError
 from lan_hub.devices import DeviceRecord
+
+
+def test_tailremote_probe_removed_in_phase1() -> None:
+    assert not hasattr(actions_mod, "probe_desktop_status")
 
 
 def test_wol_magic_packet_102_bytes() -> None:
@@ -86,8 +90,6 @@ def test_upsnap_client_rejects_non_loopback_and_calls_template() -> None:
         source="devices.yaml",
         lease_state="active",
         capabilities=("wol",),
-        tailremote_url="https://desktop-dc.lan.dc-sy.cn:7444",
-        desktop_port=7444,
         upsnap_id="id with/slash",
     )
     res = client.wake_device(dev_upsnap)
@@ -101,7 +103,8 @@ def test_upsnap_client_fallback_to_udp_wol_and_error_when_neither() -> None:
     client = UpSnapClient(
         "http://127.0.0.1:8090",
         transport=lambda m, u, t: (200, ""),
-        wol_sender=lambda mac, bcast, port: wol_calls.append((mac, bcast)) or {"ok": True, "packet_bytes": 102},
+        wol_sender=lambda mac, bcast, port: wol_calls.append((mac, bcast))
+        or {"ok": True, "packet_bytes": 102},
     )
     dev_mac_only = DeviceRecord(
         device_id="gpu220",
@@ -113,8 +116,6 @@ def test_upsnap_client_fallback_to_udp_wol_and_error_when_neither() -> None:
         source="devices.yaml",
         lease_state="unknown",
         capabilities=("wol",),
-        tailremote_url=None,
-        desktop_port=7444,
         upsnap_id=None,
     )
     res = client.wake_device(dev_mac_only, broadcast_ip="192.168.220.255")
@@ -132,44 +133,7 @@ def test_upsnap_client_fallback_to_udp_wol_and_error_when_neither() -> None:
         source="inventory",
         lease_state="absent",
         capabilities=(),
-        tailremote_url=None,
-        desktop_port=7444,
         upsnap_id=None,
     )
     with pytest.raises(ActionError):
         client.wake_device(dev_empty)
-
-
-def test_probe_desktop_status_reachable_and_unreachable() -> None:
-    class FakeConn:
-        def __enter__(self) -> FakeConn:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-    ticks = iter([10.0, 10.0125])
-    ok = probe_desktop_status(
-        "192.168.220.10",
-        7444,
-        timeout=1.5,
-        connector=lambda host, port, timeout: FakeConn(),
-        clock=lambda: next(ticks),
-    )
-    assert ok["reachable"] is True
-    assert ok["port"] == 7444
-    assert ok["latency_ms"] == 12.5
-    assert ok["error"] is None
-
-    def fail_connect(host: str, port: int, timeout: float) -> object:
-        raise ConnectionRefusedError("refused")
-
-    bad = probe_desktop_status(
-        "192.168.220.10",
-        7444,
-        timeout=1.5,
-        connector=fail_connect,
-    )
-    assert bad["reachable"] is False
-    assert bad["latency_ms"] is None
-    assert bad["error"] is not None

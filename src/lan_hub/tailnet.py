@@ -1,16 +1,23 @@
-"""本机 tailscale status --json 只读观测与双层白名单脱敏。"""
+"""本机 tailscale status --json 双层白名单脱敏观测与按需 tailscale ping 探测。"""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+import ipaddress
 import json
+import re
 import subprocess
 from typing import Any
 
-from lan_hub.config import DEFAULT_TAILSCALE_EXPECTED_VERSION
+from lan_hub.config import DEFAULT_PING_TIMEOUT_SEC, DEFAULT_TAILSCALE_EXPECTED_VERSION
 
 _FORBIDDEN_VALUE_MARKERS = ("nodekey:", "mkey:", "privkey:")
 _ALLOWED_PEER_PATHS = ("direct", "peer_relay", "derp", "none")
+_PING_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$")
+_PONG_LINE_RE = re.compile(
+    r"pong\s+from\s+.+?\s+via\s+(?P<via>.+?)\s+in\s+(?P<val>\d+(?:\.\d+)?)\s*(?P<unit>ms|µs|us|s)\b",
+    re.IGNORECASE,
+)
 
 CommandRunner = Callable[[list[str], float], tuple[int, str, str]]
 
@@ -89,6 +96,165 @@ def assert_no_sensitive_keys(obj: Any, *, path: str = "$") -> None:
                 raise ValueError(f"检测到未脱敏密钥前缀（{marker}）：{path}")
 
 
+def validate_ping_target(target: str) -> str:
+    """严格白名单校验 tailscale ping 目标（合法 IPv4/IPv6 或 Tailnet 主机名）。"""
+    if not isinstance(target, str):
+        raise ValueError("ping 目标必须是字符串")
+    cleaned = target.strip()
+    if not cleaned:
+        raise ValueError("ping 目标不能为空")
+    try:
+        ipaddress.ip_address(cleaned)
+        return cleaned
+    except ValueError:
+        pass
+    if not _PING_HOST_RE.match(cleaned):
+        raise ValueError(f"ping 目标格式非法或存在参数注入风险：{target!r}")
+    return cleaned
+
+
+def _classify_via(via: str) -> str:
+    lowered = via.strip().lower()
+    if lowered.startswith("peer-relay"):
+        return "peer_relay"
+    if lowered.startswith("derp"):
+        return "derp"
+    if lowered:
+        return "direct"
+    return "none"
+
+
+def _to_ms(value: float, unit: str) -> float:
+    u = unit.lower()
+    if u in {"µs", "us"}:
+        return value / 1000.0
+    if u == "s":
+        return value * 1000.0
+    return value
+
+
+def parse_tailscale_ping_output(output: str) -> dict[str, Any]:
+    """解析 tailscale ping 文本输出，提取延迟统计（min/avg/max）与路径类型。"""
+    samples_ms: list[float] = []
+    best_path = "none"
+    best_via: str | None = None
+    path_rank = {"none": 0, "derp": 1, "peer_relay": 2, "direct": 3}
+
+    for line in output.splitlines():
+        match = _PONG_LINE_RE.search(line)
+        if not match:
+            continue
+        via = match.group("via").strip()
+        latency_ms = round(_to_ms(float(match.group("val")), match.group("unit")), 2)
+        samples_ms.append(latency_ms)
+        path_type = _classify_via(via)
+        if path_rank[path_type] >= path_rank[best_path]:
+            best_path = path_type
+            best_via = via
+
+    if not samples_ms:
+        return {
+            "path_type": "none",
+            "via": None,
+            "samples_ms": [],
+            "min_ms": None,
+            "avg_ms": None,
+            "max_ms": None,
+        }
+
+    return {
+        "path_type": best_path,
+        "via": best_via,
+        "samples_ms": samples_ms,
+        "min_ms": round(min(samples_ms), 2),
+        "avg_ms": round(sum(samples_ms) / len(samples_ms), 2),
+        "max_ms": round(max(samples_ms), 2),
+    }
+
+
+def ping_tailnet_peer(
+    target: str,
+    *,
+    count: int = 3,
+    timeout_sec: float = DEFAULT_PING_TIMEOUT_SEC,
+    runner: CommandRunner | None = None,
+) -> dict[str, Any]:
+    """按需单点执行 tailscale ping --c N <target> 并返回结构化延迟与路径类型。"""
+    safe_target = validate_ping_target(target)
+    try:
+        safe_count = int(count)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"count 必须是整数：{count!r}") from exc
+    if not (1 <= safe_count <= 10):
+        raise ValueError(f"count 必须在 1..10 之间，当前值：{safe_count}")
+
+    exec_runner = _default_runner if runner is None else runner
+    cmd = ["tailscale", "ping", "--c", str(safe_count), safe_target]
+    try:
+        code, stdout, stderr = exec_runner(cmd, float(timeout_sec))
+    except FileNotFoundError:
+        return {
+            "reachable": False,
+            "target": safe_target,
+            "count": safe_count,
+            "path_type": "none",
+            "via": None,
+            "samples_ms": [],
+            "min_ms": None,
+            "avg_ms": None,
+            "max_ms": None,
+            "error": "未找到 tailscale 可执行文件",
+        }
+    except subprocess.TimeoutExpired:
+        return {
+            "reachable": False,
+            "target": safe_target,
+            "count": safe_count,
+            "path_type": "none",
+            "via": None,
+            "samples_ms": [],
+            "min_ms": None,
+            "avg_ms": None,
+            "max_ms": None,
+            "error": f"tailscale ping 执行超时（>{timeout_sec}s）",
+        }
+    except OSError as exc:
+        return {
+            "reachable": False,
+            "target": safe_target,
+            "count": safe_count,
+            "path_type": "none",
+            "via": None,
+            "samples_ms": [],
+            "min_ms": None,
+            "avg_ms": None,
+            "max_ms": None,
+            "error": f"tailscale ping 调用失败：{exc}",
+        }
+
+    parsed = parse_tailscale_ping_output(stdout)
+    if code != 0 and not parsed["samples_ms"]:
+        detail = (stderr or stdout).strip()[:160] or f"退出码 {code}"
+        return {
+            "reachable": False,
+            "target": safe_target,
+            "count": safe_count,
+            **parsed,
+            "error": f"tailscale ping 失败：{detail}",
+        }
+
+    result: dict[str, Any] = {
+        "reachable": bool(parsed["samples_ms"]),
+        "target": safe_target,
+        "count": safe_count,
+        **parsed,
+        "error": None if parsed["samples_ms"] else "未收到 pong 响应",
+    }
+    scrubbed = scrub_sensitive_fields(result)
+    assert_no_sensitive_keys(scrubbed)
+    return scrubbed
+
+
 def _extract_safe_ips(raw_ips: Any) -> list[str]:
     if not isinstance(raw_ips, list):
         return []
@@ -128,7 +294,7 @@ def _compare_version(actual: str | None, expected: str) -> bool | None:
 
 
 class TailnetClient:
-    """只读 Tailnet 状态客户端（支持注入 runner 便于离线单元测试）。"""
+    """只读 Tailnet 状态与按需 ping 客户端（支持注入 runner 便于离线单元测试）。"""
 
     def __init__(
         self,
@@ -136,10 +302,12 @@ class TailnetClient:
         runner: CommandRunner | None = None,
         expected_version: str = DEFAULT_TAILSCALE_EXPECTED_VERSION,
         timeout_sec: float = 3.0,
+        ping_timeout_sec: float = DEFAULT_PING_TIMEOUT_SEC,
     ) -> None:
         self._runner = _default_runner if runner is None else runner
         self._expected_version = expected_version.strip()
         self._timeout_sec = float(timeout_sec)
+        self._ping_timeout_sec = float(ping_timeout_sec)
 
     def _unavailable(self, error: str) -> dict[str, Any]:
         return {
@@ -159,6 +327,14 @@ class TailnetClient:
                 "derp_peers": 0,
             },
         }
+
+    def ping_peer(self, target: str, *, count: int = 3) -> dict[str, Any]:
+        return ping_tailnet_peer(
+            target,
+            count=count,
+            timeout_sec=self._ping_timeout_sec,
+            runner=self._runner,
+        )
 
     def get_status(self) -> dict[str, Any]:
         try:

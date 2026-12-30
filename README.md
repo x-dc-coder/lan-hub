@@ -1,66 +1,71 @@
 # lan-hub
 
-部署于树莓派 `dc-pi:8443`（HTTPS）的局域网本地中控面板，与云端 `monitor-panel` 彻底解耦。
+部署于树莓派 `dc-pi` Tailscale/局域网内网的极简本地监控与远程唤醒面板（默认 HTTP 直连，免登录直开）。
 
-> 当前状态：**阶段 1 MVP 本地闭环已实现**（纯标准库 HTTP/SSE 服务端、无状态 HMAC 会话、只读三源设备合并、双层脱敏 `tailscale` 观测、纯内存 Ring Buffer、WOL 与 TailRemote 端口探测、零外网依赖离线控制台及 `systemd` 部署模板均已落地并经单测覆盖；尚未在 `dc-pi` 实机部署）。架构设计详见 [`docs/engineering/design/0001-core-lan-hub-architecture.md`](./docs/engineering/design/0001-core-lan-hub-architecture.md)。
+> 当前状态：**阶段 1（纯内网免登录三核心）已实现**（纯 Python `>=3.11` 标准库零运行期第三方依赖，零 SQLite，禁用高频 HTTP access log，零外部 CDN 暗色离线单页控制台）。架构设计详见 [`docs/engineering/design/0001-core-lan-hub-architecture.md`](./docs/engineering/design/0001-core-lan-hub-architecture.md)。
 
 ## 项目定位
 
-- **局域网本地控制面**：在校园网断外网时仍可独立访问，统一收口内网设备状态、内存态资源曲线、Tailnet 观测、电源编排、TailRemote 入口探测与后续 GPU 作业台。
-- **纯标准库优先**：要求 Python `>=3.11`，运行期坚持零重型框架依赖（无 FastAPI/SQLAlchemy/Celery 等），保持低内存占用与可控审计面。
-- **SD 卡零写放大**：监控指标仅驻留内存 Ring Buffer（默认保留 3600s、10s 粒度），不使用 SQLite，不写入高频 HTTP access log。
-- **安全边界默认闭合**：默认绑定回环地址，TLS 与凭据须经环境变量显式注入，空密码/占位符拒启；上游 `UpSnap` 强制仅允许回环地址；监听端口避开 `10000-19999` 自动扫描端口段。
+- **纯内网免登录极简面板**：第一期仅面向 `dc-pi` 的 Tailscale/局域网内网，默认 HTTP 直连（`127.0.0.1:8443`，生产可绑定 Tailnet/LAN IP），**彻底不与公网耦合**，不自建任何口令或 Cookie 登录系统。
+- **后续统一对接 Casdoor**：若二期需要登录鉴权或公网 HTTPS 入口，直接对接用户已有的 Casdoor（OIDC/SSO），绝不造第二套账号体系。
+- **纯标准库与 SD 卡零写放大**：运行期 `dependencies = []`；监控指标与主机遥测仅驻留纯内存 Ring Buffer / 短 TTL 缓存，不使用 SQLite，不写入逐请求 HTTP access log。
+- **安全边界默认闭合**：`LAN_HUB_AUTH_MODE` 第一期仅允许 `none`（配置 `casdoor` 或其他值启动即拒启）；监听端口禁止落入 `10000-19999` 自动扫描段；`UpSnap` 仅允许回环地址；`http_json` 遥测仅允许内网/Tailnet/回环并严禁访问 `:18020/v1/*`。
 
-## 核心能力范围
+## 分阶段范围
 
 | 阶段 | 能力范围 | 状态 |
 | --- | --- | --- |
-| 初始化骨架 | `pyproject.toml`、`HubConfig` 安全边界校验、CLI `--check-config`、冒烟测试与标准工程文档体系 | 已落地 |
-| 阶段 1（MVP） | 会话鉴权（`HttpOnly; SameSite=Strict` + TLS `Secure`）、`inventory.json` + `/etc/lan-hub/devices.yaml` + `/run/dnsmasq.leases` 只读合并、纯内存 Ring Buffer 与 SSE 指标流、`UpSnap` 回环 WOL + 原生 UDP 兜底、TailRemote 端口就绪探测、双层脱敏 `tailscale status --json`、零构建离线单页控制台与 `deploy/` 模板 | 已落地（待 `dc-pi` 实机部署与 `UpSnap` 路径实测确认） |
-| 阶段 2 | Windows 台式机受限 SSH 电源动作（`metrics`/`shutdown`/`reboot`/`abort`）、`gpu220` 只读状态采集（`:18025/api/status`）与推理服务互斥启停 | 规划中 |
-| 阶段 3 | 三机异构 GPU OpenSSH 实验作业调度台（`gpu220`、`desktop-dc`、`desktop-jwd`） | 规划中 |
+| 阶段 1（当前实现） | 1. **主机资源与进程监控**：本机 `dc-pi` CPU/内存/负载/磁盘/Top 进程 + 多主机可插拔只读采集（`local` / `http_json` / `ssh_readonly` / `none`）+ 内存 Ring Buffer 与 SSE 实时流<br>2. **局域网远程唤醒（WOL）**：标准库原生 102 字节 UDP 魔术包，可选本机回环 `UpSnap` 适配<br>3. **Tailscale 节点链路观测**：`tailscale status --json` 双层白名单脱敏 + 按需单点 `tailscale ping` 延迟与路径探测 | 已实现（待 `dc-pi` 实机部署） |
+| 阶段 2（后续规划） | 对接已有 Casdoor（OIDC/SSO）、公网入口与域名/DNS-01 TLS 证书、TailRemote 入口编排、受控远程关机/重启 | 规划中 |
+| 阶段 3（后续规划） | 三机异构 GPU 作业台与互斥调度 | 规划中 |
 
-## 与周边项目的边界切分
+## 第一期 HTTP / SSE 接口清单
 
-| 项目 / 组件 | 职责定位 | 与 `lan-hub` 的边界 |
+全部内网接口免登录直开，响应头统一携带 `X-Lan-Hub-Auth-Mode: none`：
+
+| 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| 云端 `monitor-panel` | 公网域名/TLS/端口探活与告警通知中转 | 彻底解耦：不持有内网控制密钥，关闭 LAN `10000-19999` 扫描；仅共用统一告警事件契约 v1 |
-| `Agent-Terraform` | 云端/主机基线、`inventory.json` 生成、Headscale/Firewall IaC | `lan-hub` 只读消费 `inventory.json`，不反向篡改 Terraform 状态 |
-| `pi-router` | `dc-pi` 主路由底座（`nftables`、`dnsmasq`、`journald`、`ugw`） | `lan-hub` 不直接修改内核防火墙规则，仅只读 `/run/dnsmasq.leases` |
-| `UpSnap` | 二层 WOL 魔术包与基础探活执行器 | 收敛至 `127.0.0.1:8090` 仅回环监听，由 `lan-hub` 单源封装鉴权与审计调用 |
-| `TailRemote` | Windows 台式机浏览器直连 WebRTC P2P 远程桌面 | `lan-hub` 仅探测端口就绪并以新标签页直连；不经 `dc-pi` 代理媒体流，不使用跨域 `iframe` |
-| `gpu220` 推理栈 | `qwen38-batch` / `qwen4-seppia` 等本地推理服务 | 仅只读拉取 `:18025/api/status`，严禁请求 `:18020/v1/*`；启停须遵守 `experiment.active` 互斥屏障 |
+| `GET` | `/` | 零构建、零外部 CDN 暗色离线单页控制台 |
+| `GET` | `/healthz` | 版本、uptime、运行模式（`lan-only` / `auth_mode=none`）、内存缓冲点数 |
+| `GET` | `/api/v1/devices` | 只读合并 `inventory.json` + `devices.yaml` + `/run/dnsmasq.leases`（含 `telemetry_mode`） |
+| `POST` | `/api/v1/devices/{id}/wake` | 触发 WOL 唤醒（已配 `upsnap_id` 走回环 `UpSnap`，未配发原生 102B UDP 魔术包） |
+| `GET` | `/api/v1/nodes/telemetry` | 全部受管主机（及未声明时自动补充的本机 `local`）资源与 Top 进程快照 |
+| `GET` | `/api/v1/nodes/{id}/telemetry` | 指定主机资源与 Top 进程快照（支持 `local`） |
+| `GET` | `/api/v1/tailnet/status` | 双层白名单脱敏 Tailnet 节点链路表 |
+| `POST` | `/api/v1/tailnet/ping` | 按需单点链路延迟探测（JSON `{"target": "...", "count": 3}`） |
+| `GET` | `/api/v1/metrics/recent` | 纯内存 Ring Buffer 近期本机指标 |
+| `GET` | `/api/v1/metrics/stream` | SSE 实时指标流（支持 `?max_events=N`） |
 
 ## 目录结构
 
 ```text
 lan-hub/
-├── pyproject.toml                  # uv 项目元数据（Python >=3.11，零运行期依赖）
-├── README.md                       # 项目说明与边界切分
+├── pyproject.toml                  # uv 项目元数据（Python >=3.11，dependencies = []）
+├── README.md                       # 项目说明与接口清单
 ├── deploy/
 │   ├── lan-hub.service             # systemd 安全加固服务模板
-│   ├── env.example                 # 环境变量示例（不含真实密钥）
-│   └── devices.example.yaml        # 局域网设备档案示例
+│   ├── env.example                 # 纯内网免登录 HTTP 极简环境变量示例
+│   └── devices.example.yaml        # 设备档案与遥测来源示例
 ├── src/
 │   └── lan_hub/
 │       ├── __init__.py             # 包入口与 CLI（--version / --check-config / serve）
-│       ├── config.py               # 运行配置与安全边界校验
-│       ├── auth.py                 # 常量时间口令校验与无状态 HMAC-SHA256 会话
+│       ├── config.py               # 运行配置与安全边界校验（默认 HTTP + auth_mode=none）
 │       ├── devices.py              # inventory.json + devices.yaml + dnsmasq.leases 只读合并
-│       ├── tailnet.py              # tailscale status --json 双层白名单脱敏观测
-│       ├── metrics.py              # 线程安全内存 RingBuffer、/proc 只读采样与 SSE 格式化
-│       ├── actions.py              # 回环 UpSnap WOL / 原生 UDP 兜底与 TailRemote 探测
-│       ├── server.py               # 纯标准库 ThreadingHTTPServer + TLS + SSE 服务端
+│       ├── metrics.py              # RingBuffer、/proc 资源与 Top 进程采集、SSE 帧格式化
+│       ├── telemetry.py            # 多主机只读采集聚合器（local/http_json/ssh_readonly/none）
+│       ├── tailnet.py              # tailscale status 双层脱敏与按需 tailscale ping
+│       ├── actions.py              # 原生 102B UDP WOL 与可选回环 UpSnap 适配
+│       ├── server.py               # 纯标准库 ThreadingHTTPServer + SSE 服务端
 │       └── static/
-│           └── index.html          # 零外部 CDN 依赖的暗色离线控制台
+│           └── index.html          # 零外部 CDN 暗色离线单页控制台
 ├── tests/
-│   ├── test_smoke.py               # 配置安全边界与 CLI 冒烟测试
-│   ├── test_auth.py                # 鉴权与 Cookie 属性单测
-│   ├── test_devices.py             # 设备合并与租约降级单测
-│   ├── test_tailnet.py             # 双层白名单脱敏与故障降级单测
-│   ├── test_metrics.py             # RingBuffer、/proc 采样与 SSE 帧单测
-│   ├── test_actions.py             # WOL 魔术包、UpSnap 与端口探测单测
-│   └── test_server.py              # HTTP/SSE 全端点与 401 红线集成测试
+│   ├── test_smoke.py               # 配置边界与 CLI 冒烟测试
+│   ├── test_devices.py             # 设备合并、遥测字段与租约降级单测
+│   ├── test_metrics.py             # RingBuffer、CPU/磁盘/进程采集与 SSE 帧单测
+│   ├── test_telemetry.py           # 多主机采集聚合、缓存与安全校验单测
+│   ├── test_tailnet.py             # 双层白名单脱敏与 ping 探测单测
+│   ├── test_actions.py             # WOL 魔术包与 UpSnap 回环适配单测
+│   └── test_server.py              # 全端点免登录集成测试与禁用 access log 验证
 └── docs/
     ├── README.md                   # 文档中心索引
     ├── scope-manage.md             # 业务域 Scope 词表
@@ -68,7 +73,7 @@ lan-hub/
     └── plan/                       # 实施计划与 archive/
 ```
 
-## 本地开发与测试命令
+## 本地开发与校验命令
 
 本仓库统一使用 `uv` 管理 Python 环境与依赖：
 
@@ -79,24 +84,14 @@ uv sync --dev
 # 运行测试套件
 uv run pytest -q
 
+# 无需任何密码环境变量即可直接校验默认配置
+uv run lan-hub --check-config
+
 # 查看版本
 uv run lan-hub --version
 
-# 启动本地服务（须预先注入合法环境变量与凭据）
+# 启动纯内网 HTTP 服务（默认绑定 127.0.0.1:8443）
 uv run lan-hub serve
-```
-
-环境变量配置校验示例（生产环境严禁在命令行或仓库中写入真实密钥，应通过 `systemd` `EnvironmentFile` 等安全途径注入）：
-
-```powershell
-$env:LAN_HUB_HOST = "127.0.0.1"
-$env:LAN_HUB_PORT = "8443"
-$env:LAN_HUB_TLS_ENABLED = "true"
-$env:LAN_HUB_TLS_CERT = "/etc/letsencrypt/live/lan.dc-sy.cn/fullchain.pem"
-$env:LAN_HUB_TLS_KEY = "/etc/letsencrypt/live/lan.dc-sy.cn/privkey.pem"
-$env:LAN_HUB_ADMIN_PASSWORD = "<strong-password-from-secret-store>"
-$env:LAN_HUB_SESSION_SECRET = "<random-secret-from-secret-store>"
-uv run lan-hub --check-config
 ```
 
 ## 文档入口
