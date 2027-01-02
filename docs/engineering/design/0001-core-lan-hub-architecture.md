@@ -1,204 +1,182 @@
 # lan-hub 局域网本地中控面板架构设计
 
-> 状态：draft · 日期：2026-12-30 · Scope：core
-> 承接来源：`x-dc-coder/Agent-Terraform` · `docs/engineering/design/0003-router-lan-control-hub.md`（并经 2026-12-30 人工范围收敛决议修订）
+> 状态：rfc · 日期：2027-01-02 · Scope：core
+> 承接来源：`x-dc-coder/Agent-Terraform` · `docs/engineering/design/0003-router-lan-control-hub.md`（经 2026-12-30 范围收敛决议及 2027-01-02 本地与云端互补联动设计修订）
 
 ## 目标与边界
 
-本设计确立 `x-dc-coder/lan-hub` 的极简务实架构：第一期只做面向树莓派 `dc-pi` Tailscale/局域网内网的**免登录极简监控与唤醒面板**，彻底不与公网产生任何耦合；所有需要登录、公网入口或重型控制编排的能力均后置到二期及以后规划，未来需要鉴权时直接对接用户已有的 Casdoor（OIDC/SSO），绝不自研第二套账号体系。
+本设计确立 `x-dc-coder/lan-hub` 的核心架构与运维边界：`lan-hub` 部署于树莓派 `dc-pi` 的局域网/Tailscale 内网，是面向单人运维的轻量本地监控、电源控制、Tailnet 交叉诊断及可选云端双向看门狗面板。
 
 ### 要解决的工程问题
 
-1. **纯内网免登录直达**：仅部署于树莓派 `dc-pi` 的 Tailscale/局域网内网，默认 HTTP 直连（`127.0.0.1:8443`，生产可绑 `dc-pi` 的 Tailnet/LAN IP），开箱即用，无任何口令或 Cookie 登录负担。
-2. **三大高频实用核心能力**：聚焦「不同设备/主机资源与进程监控」「局域网远程唤醒（WOL）」「Tailscale 节点链路观测与按需延迟探测」，做彻底减法。
-3. **保护 `dc-pi` SD 卡与 `gpu220` 显存边界**：纯内存 Ring Buffer 与短 TTL 内存缓存，零 SQLite，禁用逐请求 HTTP access log；只读遥测严禁请求 `gpu220` `:18020/v1/*`。
-4. **轻量可审计实现**：坚持 Python `>=3.11` 纯标准库优先，零运行期第三方依赖（`pyproject.toml` `dependencies = []`），零前端构建、零外部 CDN，断外网 100% 可用。
+1. **纯内网免登录直达与硬性防火墙隔离**：默认 HTTP 直连（`127.0.0.1:8443`），免登录直开（`LAN_HUB_AUTH_MODE=none`），不自建口令或 Cookie 登录体系；未来需要公网入口或多人协作时直接对接用户既有的 Casdoor（OIDC/SSO）。
+2. **局域网 Inside-Out 观测与电源控制**：覆盖跨平台 Linux/Windows 主机 CPU、内存、磁盘、GPU（利用率、显存、温度、功耗）与 Top 进程采集，多帧原生 UDP WOL 唤醒，经显式能力门禁与二次确认的受控关机，以及局域网二层租约/遥测与 Tailnet 链路的交叉诊断。
+3. **本地 `lan-hub` 与云端 `monitor-panel` 五维互补**：在保持本地 100% 离线自治前提下，补齐云端监控面板缺失的外部黑盒探活、本地兜底 Webhook 告警以及内网集群摘要与边缘硬件越界事件上云。
+4. **保护 `dc-pi` SD 卡与 `gpu220` 显存边界**：Python `>=3.11` 纯标准库运行期零第三方依赖（`pyproject.toml` 中 `dependencies = []`），纯内存 Ring Buffer 与 TTL 缓存，零 SQLite，禁用逐请求 HTTP access log，零外部 CDN；只读遥测显式拦截 `gpu220` `:18020/v1/*`。
 
-### 分阶段范围与边界
+### 本地与云端五维互补与硬边界
 
-| 阶段 | 交付范围 | 说明 |
+| 维度 | 本地 `lan-hub`（`dc-pi`） | 云端 `monitor-panel` | 协作边界与硬约束 |
+| --- | --- | --- | --- |
+| **1. 观测视角互补** | **Inside-Out**：局域网 DHCP 租约、主机进程/GPU 遥测、`diagnose_lan_tailnet` 交叉诊断（识别内网在线但尾网离线、同网直连降级 DERP、版本漂移） | **Outside-In**：公网入口可用性、HTTPS 证书、FRP 隧道与远端聚合视图 | 各自基于物理位置采集独有信号，不重复拉取相同公网探针 |
+| **2. 控制面职责隔离** | 承载二层 UDP WOL、受控关机（`POST /api/v1/devices/{id}/shutdown`）与按需 `tailscale ping` | 纯只读观测与历史聚合，不向内网发起任何电源控制命令 | 云端永不持有内网电源控制权，控制面严格留在局域网/Tailnet 边界内 |
+| **3. 双向看门狗** | `CloudBridge.check_cloud_health()` 每 60s 探测云端 `/api/healthz`，连续失联达阈值时触发本地兜底 Webhook，恢复时发一次 `ok` | 通过 `/api/ingest` 接收 `dc-pi` 节点的 `last_seen_ts` 心跳，云端侧判定树莓派上报超时 | 本地看门狗防抖态纯内存维护；未配置云端 URL 时零外网请求 |
+| **4. 数据面低频单向桥接** | `CloudBridge.sync_to_cloud()` 在独立 daemon 线程每 300s 向 `/api/ingest` 推送 `lan_summary` 摘要与 GPU/磁盘硬件越界统一事件 v1（`ttl_sec=900`） | 接收 `results`（`group="lan_summary"`）与 `events`（`schema_version=1`）并纳入统一告警面板 | 低频（默认 300s）仅推汇总与越界事件，绝不上报高频逐进程明细 |
+| **5. 离线自治与物理边界** | 断外网时本地 UI、遥测、WOL 与 Tailnet 观测不受影响；云端探活/上报失败静默降级至内存状态 | 外网中断时历史数据驻留云端 SQLite | `lan-hub` 不落盘 SQLite、不写高频日志，不因云端超时拖慢本地 10s 采样 |
+
+### 免登录模式下的硬性安全边界
+
+当前 `LAN_HUB_AUTH_MODE=none` 阶段已实现 `POST /api/v1/devices/{id}/shutdown` 受控关机（要求设备 `capabilities` 显式含 `"shutdown"`、`shutdown_mode` 为受控枚举 `ssh_windows` / `ssh_linux` / `upsnap` 且请求体必须携带 `{"confirm": true}`）。在该模式下将服务绑定非回环地址上线前，必须满足以下前置条件：
+
+1. **宿主网络边界**：必须由 `pi-router` 的 `nftables` 严格阻断校园网双 WAN（`eth0` / `wlan0`）对 `:8443`（`lan-hub`）与 `:8090`（`UpSnap`）的入站访问，仅允许受信任的 LAN 与 Tailnet 接口入站。
+2. **凭据最小化与物理隔离**：对启用 `ssh_readonly` 遥测的设备，通过 `ssh_identity` 配置独立只读私钥（`IdentitiesOnly=yes`），与关机凭据物理隔离；配置文件 `/etc/lan-hub/env` 若包含云端 `LAN_HUB_CLOUD_INGEST_TOKEN` 或 `LAN_HUB_CLOUD_ALERT_WEBHOOK_URL`，权限须设为 `0640 root:lanhub`。
+3. **凭据零外泄约束**：`HubConfig` 对 `cloud_ingest_token` 与 `cloud_alert_webhook_url` 禁用 `repr` 输出；`GET /api/v1/cloud/status`、错误文案及日志中禁止出现 token 或 webhook URL 明文。
+
+### 分阶段范围与工作树现状对照
+
+| 模块 | 当前工作树现状（2027-01-02 已实现并经单测覆盖） | 后续规划（阶段 2/3 与实机上线） |
 | --- | --- | --- |
-| **阶段 1（当前实现 · 纯内网免登录三核心）** | 免登录直开（`LAN_HUB_AUTH_MODE=none`）、只读合并 `inventory.json` + `devices.yaml` + `/run/dnsmasq.leases`、本机 `dc-pi` CPU/内存/负载/磁盘/Top 进程与多主机可插拔只读采集（`local` / `http_json` / `ssh_readonly` / `none`）、纯内存 Ring Buffer 与 SSE 指标流、标准库原生 102B UDP WOL（可选回环 `UpSnap` 适配）、`tailscale status --json` 双层白名单脱敏与按需单点 `tailscale ping` 延迟/路径探测、零外网依赖暗色单页控制台 | 仅运行于 `dc-pi` 的 Tailscale/LAN 内网，默认 HTTP 直连，彻底不涉及公网 |
-| **阶段 2（对接 Casdoor SSO 后的受控扩展与公网/HTTPS 入口）** | 接入用户已有 Casdoor OIDC/SSO（替换 `auth_mode=none`）、按需启用公网入口与域名/DNS-01 TLS 证书、TailRemote 入口探测与编排、受限 SSH 远程关机/重启强控 | 须待 Casdoor 对接方案明确后推进；绝不自建第二套口令/Cookie 账号体系 |
-| **阶段 3（多机电源编排与 GPU 作业台）** | 三机异构 GPU（`gpu220`、`desktop-dc`、`desktop-jwd`）实验作业提交、状态查询、按偏移增量日志与互斥屏障控制 | 待多机调度底座就绪后再启动设计 |
+| 仓库与依赖 | `pyproject.toml` 声明 Python `>=3.11` 且运行期 `dependencies = []`（纯标准库，仅开发组含 `pytest`） | 实机部署至 `dc-pi:/opt/lan-hub` |
+| `src/lan_hub/config.py` | 默认 HTTP + `auth_mode=none`（非 `none` 启动拒启）；禁 `10000-19999` 扫描段；`UpSnap` 回环校验；新增 `LAN_HUB_NODE_ID` 及全部默认关闭的 `LAN_HUB_CLOUD_*` 与 `LAN_HUB_GPU_TEMP_WARN_C` / `LAN_HUB_DISK_WARN_PCT` 边界校验（配 `cloud_ingest_url` 必须同配 `cloud_ingest_token`） | 阶段 2 增加 `auth_mode="casdoor"` OIDC 配置校验 |
+| `src/lan_hub/devices.py` | 只读合并 `inventory.json`、`devices.yaml`、`dnsmasq.leases`（缺失降级 `unknown`），支持 `telemetry_mode`、`telemetry_url`、`ssh_target`、`ssh_os`、`ssh_identity`、`shutdown_mode`、`os_name`、`hardware`、`gpu_model` | 与 `Agent-Terraform` 对齐 `inventory.json` 投放路径 |
+| `src/lan_hub/metrics.py` | 线程安全纯内存 `RingBuffer`、`/proc` 增量 CPU%、`cpu_cores`、`temp_c`、`load`、内存、磁盘、Top 进程（含 `cpu_pct`/`mem_pct`）及 SSE 帧格式化 | 实机观察 `dc-pi` 采样负载与常驻内存 |
+| `src/lan_hub/telemetry.py` | 多主机纯内存 TTL 缓存与 singleflight/SWR 采集聚合器，支持 `local` / `http_json`（禁公网与 `:18020/v1/*`）/ `ssh_readonly`（Linux `/proc`+`nvidia-smi` 与 Windows PowerShell Base64 只读探针）/ `none`，含 GPU 显存功耗温度归一化与历史点缓存 | 按实际新增主机按需扩展只读字段 |
+| `src/lan_hub/actions.py` | 标准库原生多帧（1..5）102B UDP WOL、可选回环 `UpSnap` 适配，以及 `shutdown_device`（支持 `ssh_windows` / `ssh_linux` / `upsnap`，固定参数数组禁止 shell 拼接） | 阶段 2 接入 Casdoor 后评估更细粒度 RBAC 控制 |
+| `src/lan_hub/tailnet.py` | `tailscale status --json` 双层白名单脱敏（零 key 泄露）、按需 `tailscale ping`、以及 Inside-Out 交叉诊断纯函数 `diagnose_lan_tailnet`（`lan_online_tailnet_offline` / `lan_derp_degraded` / `tailscale_version_drift`） | 阶段 2 按需增加 `netcheck` 只读诊断 |
+| `src/lan_hub/cloud_bridge.py` | 云端外部看门狗 `check_cloud_health()`（含状态翻转防抖 Webhook）与低频上云 `sync_to_cloud()`（`results` 通道 `lan_summary` + `events` 统一事件契约 v1）及 `tick()` 节流调度 | 与云端 `monitor-panel` 实机联调 `lan_summary` 展示卡片 |
+| `src/lan_hub/server.py` 与 `static/index.html` | 纯标准库 `ThreadingHTTPServer` + SSE，禁用逐请求 access log；新增 `/api/v1/ui-config`、`/api/v1/cloud/status`、`/api/v1/devices/{id}/shutdown` 及 `/api/v1/tailnet/status` 的 `diagnostics` 字段；独立 `lan-hub-cloud-bridge` 后台线程；浅/深双主题响应式离线控制台展示云端联动胶囊、失联横幅与 Tailnet 交叉诊断徽标 | 阶段 2 挂载 Casdoor OIDC 中间件与可选公网 TLS；阶段 3 评估多机 GPU 作业台 |
 
 ### 明确不做什么
 
 | 排除项 | 原因 |
 | --- | --- |
-| 不在第一期自建口令、Cookie 会话或独立账号体系 | 仅面向 Tailscale/局域网内网，免登录直开最简实用；未来需要登录时直接对接现有 Casdoor |
-| 不在第一期接入公网入口、公网域名或强制 DNS-01 TLS 证书 | 当前严格限制于 `dc-pi` 的 Tailscale/局域网内网，默认 HTTP 直连 |
-| 不在第一期实现 TailRemote 编排、远程关机强控与三机 GPU 作业调度 | 全部后置至阶段 2/3，避免阶段 1 过度设计 |
-| 不引入 FastAPI / Django / SQLAlchemy / Celery / PyYAML / SQLite | 树莓派资源受限且需零写放大；纯标准库足以覆盖单人内网面板需求 |
-| 不在 `lan-hub` 中管理 `mihomo` / `Zashboard` / `taishan*` 代理栈 | 保持单一职责，不介入已退役代理栈 |
-| 不直接修改 `dc-pi` 内核 `nftables` 防火墙规则 | 网络边界由 `pi-router` 与宿主防火墙单源治理，`lan-hub` 只读观测 |
-| 不在只读遥测中请求 `gpu220` 的 `:18020/v1/*` 推理接口 | 避免打断空闲回收或触发昂贵推理与显存溢出 |
-
-### 工作树现状 vs 后续规划
-
-| 模块 | 当前工作树现状（2026-12-30 范围收敛重构后） | 后续规划（阶段 2/3 与实机部署） |
-| --- | --- | --- |
-| 仓库与依赖 | `E:\AllProjects202612\lan-hub`，`uv` 管理 `pyproject.toml`（Python `>=3.11`，运行期零第三方依赖 `dependencies = []`） | 实机部署至 `dc-pi:/opt/lan-hub` |
-| `src/lan_hub/config.py` | 已移除口令/会话密钥与默认强 TLS；默认 `tls_enabled=False`、`auth_mode="none"`（配置非 `"none"` 明确拒启并提示 Casdoor 尚未启用）；保留 `10000-19999` 扫描端口禁令与 `UpSnap` 回环强校验；新增 `LAN_HUB_PROCESS_TOP_N`、`LAN_HUB_TELEMETRY_TIMEOUT_SEC`、`LAN_HUB_PING_TIMEOUT_SEC` | 阶段 2 增加 `auth_mode="casdoor"` 对应的 OIDC 参数校验 |
-| `src/lan_hub/auth.py` | **已删除**（同步删除 `tests/test_auth.py`） | 阶段 2 直接对接用户既有 Casdoor OIDC/SSO |
-| `src/lan_hub/devices.py` | 已支持只读合并 `inventory.json`、`devices.yaml`、`dnsmasq.leases`（缺失降级 `unknown`），新增 `telemetry_mode`、`telemetry_url`、`ssh_target` 字段，移除阶段 1 不用的 `tailremote_url` / `desktop_port` | 与 `Agent-Terraform` 对齐 `inventory.json` 只读投放路径 |
-| `src/lan_hub/metrics.py` | 已实现线程安全内存 `RingBuffer`、`/proc` 只读 `cpu_pct`（跨采样点增量）、`load_1m/5m/15m`、`mem_used_pct`、`uptime_sec`、`disk_used_pct`/`disk_free_gb`（`shutil.disk_usage`）、`HostMetricsCollector` 与 `collect_top_processes`（按 `rss_mb` 降序、非 Linux 优雅降级）及 SSE 帧格式化 | 实机观察 `dc-pi` 采样负载与内存占用 |
-| `src/lan_hub/telemetry.py` | 已新增纯内存 TTL 缓存多主机只读采集聚合器，支持 `local` / `http_json`（禁公网与 `:18020/v1/*`）/ `ssh_readonly`（固定只读命令 + 参数数组无 shell 注入）/ `none`，失败或超时优雅降级 `unreachable` | 阶段 2 扩展 `gpu220` `:18025/api/status` 实机字段对齐 |
-| `src/lan_hub/tailnet.py` | 保留 `tailscale status --json` 双层白名单脱敏（零 key 泄露），新增 `validate_ping_target`、`parse_tailscale_ping_output` 与 `ping_tailnet_peer`（按需单点参数数组探测延迟 min/avg/max 与 `direct`/`peer_relay`/`derp`） | 阶段 2 按需增加 `netcheck` 只读诊断 |
-| `src/lan_hub/actions.py` | 保留标准库原生 102 字节 UDP WOL 与可选本机回环 `UpSnapClient`（已配 `upsnap_id` 走回环 `UpSnap`，未配直接发原生 UDP 魔术包）；已移除 TailRemote `7444` 探测 | 阶段 2 评估受控电源动作编排 |
-| `src/lan_hub/server.py` 与 `static/index.html` | 已移除全部 `/api/v1/auth/*` 与登录遮罩，统一返回 `X-Lan-Hub-Auth-Mode: none`，保留禁用逐请求 access log；离线单页直达展示 KPI、多主机资源与 Top 进程、WOL 卡片与 Tailnet 节点 `[Ping]` 探测 | 阶段 2/3 挂载 Casdoor SSO 中间件与扩展视图 |
-| `deploy/` 模板 | `env.example`、`lan-hub.service`、`devices.example.yaml` 已更新为纯内网免登录 HTTP 极简配置并示例化 `telemetry_mode` | 实机按 `dc-pi` Tailnet/LAN IP 与资产档案启用 |
+| 不自建口令、Cookie 会话或独立账号体系 | 仅面向受 `nftables` 隔离的内网/Tailnet；未来需要鉴权时直接对接既有 Casdoor OIDC/SSO |
+| 不在云端 `monitor-panel` 中反向控制内网电源 | 避免公网面板被攻破后波及局域网主机供电，控制面严格停留在内网边界 |
+| 不引入 FastAPI / SQLAlchemy / PyYAML / SQLite | 树莓派资源受限且须避免 SD 卡写放大；纯标准库与纯内存缓存已满足单人内网需求 |
+| 不向云端推送高频逐进程明细或每秒采样点 | 避免外网带宽与云端存储膨胀；每 300s 仅同步集群摘要与越界事件 |
+| 不直接修改 `dc-pi` 内核 `nftables` 规则 | 网络隔离由 `pi-router` 单源治理，`lan-hub` 保持只读观测与明确职责边界 |
+| 不在只读遥测中请求 `gpu220` 的 `:18020/v1/*` 推理接口 | 避免打断空闲显存回收或触发推理负载 |
 
 ## 工作方式
 
-### 1. 全局定位与调用拓扑
+### 1. 进程内拓扑与并发边界
 
 ```text
-[内网 / Tailnet 浏览器（免登录直开，HTTP 默认直连）]
-        │  HTTP :8443（X-Lan-Hub-Auth-Mode: none，零外部 CDN）
+[内网 / Tailnet 浏览器（HTTP :8443，受 pi-router nftables 隔离，零外部 CDN）]
+        │
         ▼
-[lan-hub（dc-pi，纯标准库 ThreadingHTTPServer + SSE，零 SQLite、禁 access log）]
-  ├── 配置边界层   ──► HubConfig（默认 HTTP + auth_mode=none；禁 10000-19999；UpSnap 仅回环）
-  ├── 只读设备源   ──► inventory.json + /etc/lan-hub/devices.yaml + /run/dnsmasq.leases
-  ├── 本机指标缓冲 ──► HostMetricsCollector + RingBuffer（3600s / 10s，SSE 实时推送）
-  ├── 多主机遥测   ──► TelemetryCollector（内存 TTL 缓存）
-  │                    ├── local        ──► /proc CPU/负载/内存/Top 进程 + shutil.disk_usage
-  │                    ├── http_json    ──► 内网/Tailnet 只读 GET（绕过代理，禁 :18020/v1/*）
-  │                    ├── ssh_readonly ──► 固定只读命令 + 参数数组（禁 shell 拼接）
-  │                    └── none         ──► status: unconfigured
-  ├── 远程唤醒 WOL ──► 原生 102B UDP 魔术包 / 可选本机回环 UpSnap（127.0.0.1:8090）
-  └── Tailnet 观测 ──► 本机 tailscale status --json（双层白名单脱敏）
-                       + 按需 tailscale ping --c N <白名单目标>
+[lan-hub（dc-pi，纯标准库 ThreadingHTTPServer，零 SQLite，禁用 access log）]
+  ├── HTTP / SSE 请求线程 ──► LanHubHandler（只读快照走内存缓存；wake/shutdown 记审计日志）
+  ├── 本地采样线程（10s） ──► lan-hub-sampler
+  │                             ├── HostMetricsCollector ──► RingBuffer（3600s 内存窗口）
+  │                             ├── TelemetryCollector   ──► local / http_json / ssh_readonly
+  │                             └── TailnetClient        ──► tailscale status --json（双层脱敏）
+  └── 云端桥接线程（可选）──► lan-hub-cloud-bridge（仅当配置 cloud_healthz_url 或 cloud_ingest_url 时启动）
+                                ├── 60s 节拍 ──► GET cloud_healthz_url ──► 连续失败越阈发本地 Webhook（翻转防抖）
+                                └── 300s节拍 ──► POST cloud_ingest_url
+                                                   ├── {"results": [{group: "lan_summary", ...}]}
+                                                   └── {"schema_version": 1, "events": [...]}（仅存在越界/恢复事件时）
 ```
 
-### 2. 核心组件与安全边界
+### 2. 并发与线程隔离边界
 
-1. **鉴权与网络隔离策略**：第一期不提供任何登录接口，依赖 `dc-pi` 的 Tailscale/LAN 内网边界隔离；所有响应显式携带 `X-Lan-Hub-Auth-Mode: none`。若误将 `LAN_HUB_AUTH_MODE` 设为 `casdoor` 或其他非 `none` 值，进程启动即报错退出，防止误以为已启用鉴权。
-2. **多主机只读遥测边界**：
-   - `http_json` 强制绕过宿主机 `HTTP_PROXY`，仅允许回环/私网/`100.64.0.0/10` Tailnet IP 或合法主机名，显式拒绝 `:18020/v1/*`；
-   - `ssh_readonly` 严格校验 `ssh_target`（正则 `^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$`），固定使用参数数组调用且远端执行命令为常量只读脚本，绝不拼接用户输入；
-   - 任一主机不可达、超时或返回非法 JSON 时，仅该节点降级为 `status: "unreachable"`，绝不拖垮整个接口。
-3. **Tailnet 双层脱敏与按需探测**：
-   - `tailscale status --json` 先经第一层字段白名单抽取，再经第二层递归键名/前缀清洗（剥离任何含 `key` 的键及 `nodekey:` / `mkey:` / `privkey:` 值）；
-   - `tailscale ping` 目标经严格 IP 或 `^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$` 校验，`count` 限定 `1..10`，参数数组调用杜绝参数注入。
-4. **SD 卡零写放大与 WOL 兜底**：
-   - 监控曲线仅驻留定长内存 `RingBuffer`，遥测聚合仅使用短 TTL 内存字典缓存；重写 `log_message` 禁用逐请求 access log，仅记录启停与 WOL 动作等低频结构化审计日志；
-   - 未配置 `upsnap_id` 时直接用标准库发送 102 字节 UDP 魔术包，无需强依赖 `UpSnap`；配置了 `upsnap_id` 时可选经回环 `UpSnap` 转发。
+1. **采样与云端完全解耦**：`lan-hub-cloud-bridge` 运行在独立 daemon 线程中，外网超时（最长 `cloud_timeout_sec`，默认 5s）不会阻塞本地 10s `lan-hub-sampler` 线程与 HTTP 请求处理线程；当未配置 `cloud_healthz_url` 与 `cloud_ingest_url` 时，不启动该线程。
+2. **共享状态锁粒度**：`CloudBridge` 使用独立 `threading.Lock` 保护状态快照、防抖标志与活跃告警事件字典，所有网络 I/O（探活、Webhook、`/api/ingest` POST）均在锁外执行，避免慢请求阻塞 `GET /api/v1/cloud/status` 读取。
+3. **跨层诊断零额外 I/O**：`GET /api/v1/tailnet/status` 复用 `TelemetryCollector` 的内存缓存快照与 `TailnetClient` 缓存状态执行纯函数 `diagnose_lan_tailnet`，不触发同步远端重采。
 
 ## 数据与接口
 
-### 1. 阶段 1 REST / SSE 端点清单（全部免登录，均返回 `X-Lan-Hub-Auth-Mode: none`）
+### 1. HTTP / SSE 接口清单（全部携带 `X-Lan-Hub-Auth-Mode: none`）
 
-| 端点 | 方法 | 阶段 | 职责与边界约束 |
-| --- | --- | :---: | --- |
-| `/`（`/index.html`） | `GET` | 阶段 1 | 离线暗色原生单页控制台，零外部 CDN，无登录遮罩 |
-| `/healthz` | `GET` | 阶段 1 | 返回 `status`、`version`、`mode`（`lan-only`）、`auth_mode`（`none`）、`uptime_sec`、内存缓冲点数与 `tls_enabled` |
-| `/api/v1/devices` | `GET` | 阶段 1 | 只读合并 `inventory.json` + `devices.yaml` + `/run/dnsmasq.leases`（含 `telemetry_mode`；租约缺失标注 `unknown`） |
-| `/api/v1/devices/{id}/wake` | `POST` | 阶段 1 | 触发 WOL 唤醒（已配 `upsnap_id` 走回环 `UpSnap`，否则发原生 102B UDP 魔术包），记录低频结构化审计日志 |
-| `/api/v1/nodes/telemetry` | `GET` | 阶段 1 | 返回全部受管主机（及未声明时自动补充的本机 `local`）资源与 Top 进程监控快照 |
-| `/api/v1/nodes/{id}/telemetry` | `GET` | 阶段 1 | 返回指定主机资源与 Top 进程快照（支持虚拟 ID `local`，未找到返回 `404`） |
-| `/api/v1/tailnet/status` | `GET` | 阶段 1 | 本机 `tailscale status --json` 双层白名单脱敏视图（含路径类型与期望版本基线对照） |
-| `/api/v1/tailnet/ping` | `POST` | 阶段 1 | JSON `{"target": "...", "count": 3}` 按需单点延迟探测（目标非法或越界返回 `400`） |
-| `/api/v1/metrics/recent` | `GET` | 阶段 1 | 返回纯内存 RingBuffer 中的近期本机指标点集合 |
-| `/api/v1/metrics/stream` | `GET` | 阶段 1 | SSE 实时推送本机指标（支持 `?max_events=N`，首帧 `snapshot`，后续 `metric` 与心跳） |
-| `/api/v1/auth/oidc/*` | `GET/POST` | 阶段 2 | 预留对接既有 Casdoor OIDC/SSO 登录与回调（第一期不存在） |
-| `/api/v1/devices/{id}/power` | `POST` | 阶段 2/3 | 预留受控关机/重启/取消动作（第一期不存在） |
-| `/api/v1/jobs` | `GET/POST` | 阶段 3 | 预留多机 GPU 实验作业台（第一期不存在） |
-
-### 2. 配置契约（已落地于 `src/lan_hub/config.py`）
-
-| 环境变量 | 默认值 | 校验边界 |
+| 端点 | 方法 | 职责与边界约束 |
 | --- | --- | --- |
-| `LAN_HUB_HOST` | `127.0.0.1` | 默认安全回环；生产在 `dc-pi` 可绑定其 Tailnet 或局域网 IP |
-| `LAN_HUB_PORT` | `8443` | 必须在 `1..65535`，且禁止落入 `10000-19999` 自动扫描段 |
-| `LAN_HUB_TLS_ENABLED` | `false` | 默认 HTTP 内网直连；显式设为 `true` 时强制同时提供证书与私钥路径 |
-| `LAN_HUB_TLS_CERT` / `LAN_HUB_TLS_KEY` | 无 | 仅在显式开启 TLS 时使用 |
-| `LAN_HUB_AUTH_MODE` | `none` | 第一期仅允许 `none`；设为 `casdoor` 或其他值启动即拒启 |
-| `LAN_HUB_INVENTORY_PATH` | `/etc/lan-hub/inventory.json` | 只读 SSOT 路径 |
-| `LAN_HUB_DEVICES_PATH` | `/etc/lan-hub/devices.yaml` | 扩展设备档案与遥测声明（敏感本地版命名 `devices.local.yaml` 已入 `.gitignore`） |
-| `LAN_HUB_DNSMASQ_LEASES_PATH` | `/run/dnsmasq.leases` | 只读动态租约文件 |
-| `LAN_HUB_UPSNAP_URL` | `http://127.0.0.1:8090` | 强制 `http`/`https` 且仅允许回环地址 |
-| `LAN_HUB_UPSNAP_WAKE_PATH_TEMPLATE` | `/api/upsnap/wake/{upsnap_id}` | 必须以单个 `/` 开头且含 `{upsnap_id}` |
-| `LAN_HUB_WOL_BROADCAST_IP` | `255.255.255.255` | 必须是合法 IPv4 地址 |
-| `LAN_HUB_TAILSCALE_EXPECTED_VERSION` | `1.106.6` | 用于 `tailnet/status` 基线对照 |
-| `LAN_HUB_METRICS_RETENTION_SEC` | `3600` | 不得小于 `LAN_HUB_METRICS_INTERVAL_SEC` |
-| `LAN_HUB_METRICS_INTERVAL_SEC` | `10` | 必须大于 `0` |
-| `LAN_HUB_PROCESS_TOP_N` | `15` | 必须在 `1..100` 之间 |
-| `LAN_HUB_TELEMETRY_TIMEOUT_SEC` | `3.0` | 必须在 `(0, 30]` 秒之间 |
-| `LAN_HUB_PING_TIMEOUT_SEC` | `5.0` | 必须在 `(0, 30]` 秒之间 |
+| `/`（`/index.html`） | `GET` | 浅/深双主题响应式离线单页控制台，零外部 CDN，顶栏含云端状态胶囊与交叉导航 |
+| `/healthz` | `GET` | 返回 `status`、`version`、`mode`（`lan-only`）、`auth_mode`、`uptime_sec`、内存缓冲点数与 `tls_enabled` |
+| `/api/v1/ui-config` | `GET` | 返回前端运行参数（`subnet_cidr`、`upsnap_public_url`、`wol_broadcast_ip`、`wol_repeat`、`metrics_interval_sec`、`cloud_panel_url`、`cloud_bridge_enabled`） |
+| `/api/v1/cloud/status` | `GET` | 返回脱敏后的云端桥接状态快照（`enabled`、`status`、`latency_ms`、`cloud_mode`、`cloud_version`、`consecutive_failures`、`last_checked_at`、`error`、`panel_url`、`ingest_enabled`、`last_ingest_at`、`last_ingest_ok`、`last_ingest_error`） |
+| `/api/v1/devices` | `GET` | 只读合并 `inventory.json` + `devices.yaml` + `/run/dnsmasq.leases` |
+| `/api/v1/devices/{id}/wake` | `POST` | 触发 WOL 唤醒（已配 `upsnap_id` 走回环 `UpSnap`，否则发送多帧原生 102B UDP 魔术包），记录结构化审计日志 |
+| `/api/v1/devices/{id}/shutdown` | `POST` | 受控远程关机：必须提交 JSON `{"confirm": true}`，且设备 `capabilities` 含 `"shutdown"` 且 `shutdown_mode != "none"`，参数数组调用无 shell 拼接，记录结构化审计日志 |
+| `/api/v1/nodes/telemetry` | `GET` | 全部受管主机 CPU/内存/磁盘/GPU 与 Top 进程快照 |
+| `/api/v1/nodes/{id}/telemetry` | `GET` | 指定主机遥测快照及近期内存历史点（未找到返回 `404`） |
+| `/api/v1/tailnet/status` | `GET` | 双层白名单脱敏 Tailnet 节点表，附加 `diagnostics` 交叉诊断对象（`available`、`anomalies`、`summary`） |
+| `/api/v1/tailnet/ping` | `POST` | JSON `{"target": "...", "count": 3}` 按需单点延迟与路径探测（参数非法返回 `400`） |
+| `/api/v1/metrics/recent` | `GET` | 返回纯内存 RingBuffer 近期本机指标点 |
+| `/api/v1/metrics/stream` | `GET` | SSE 实时指标流（支持 `?max_events=N`） |
 
-### 3. `devices.yaml` 可选遥测来源字段
+### 2. 云端双向桥接配置契约（`src/lan_hub/config.py`）
 
-```yaml
-devices:
-  - device_id: dc-pi
-    name: Raspberry Pi
-    role: router
-    ip: 192.168.220.1
-    telemetry_mode: local
-  - device_id: gpu220
-    name: GPU 220
-    role: gpu
-    ip: 192.168.220.22
-    mac: 00:00:00:00:00:22
-    telemetry_mode: http_json
-    telemetry_url: "http://192.168.220.22:18025/api/status"
-  - device_id: desktop-dc
-    name: Desktop DC
-    role: workstation
-    ip: 192.168.220.10
-    mac: 00:00:00:00:00:01
-    telemetry_mode: ssh_readonly
-    ssh_target: "lanhub@100.64.0.10"
-```
+除既有基础监听、WOL、遥测与 Tailnet 参数外，云端联动配置默认全部关闭：
+
+| 环境变量 | 默认值 | 校验边界与敏感性 |
+| --- | --- | --- |
+| `LAN_HUB_NODE_ID` | `dc-pi` | 非空、长度 `<=80`、无控制字符/换行 |
+| `LAN_HUB_CLOUD_PANEL_URL` | 空（关闭） | 非空须为合法 `http`/`https` URL，供前端顶栏跳转 |
+| `LAN_HUB_CLOUD_HEALTHZ_URL` | 空（关闭） | 非空须为合法 `http`/`https` URL（如云端 `/api/healthz`） |
+| `LAN_HUB_CLOUD_CHECK_INTERVAL_SEC` | `60` | 整数，范围 `10..3600` |
+| `LAN_HUB_CLOUD_FAIL_THRESHOLD` | `3` | 整数，范围 `1..20` |
+| `LAN_HUB_CLOUD_ALERT_WEBHOOK_URL` | 空（关闭） | 非空须为合法 `http`/`https` URL；**敏感，禁入 API/`repr`/日志** |
+| `LAN_HUB_CLOUD_INGEST_URL` | 空（关闭） | 非空须为合法 `http`/`https` URL（如云端 `/api/ingest`）；非空时强制要求 `LAN_HUB_CLOUD_INGEST_TOKEN` 非空 |
+| `LAN_HUB_CLOUD_INGEST_TOKEN` | 空（关闭） | 无控制字符/换行；**敏感，禁入 API/`repr`/日志** |
+| `LAN_HUB_CLOUD_SYNC_INTERVAL_SEC` | `300` | 整数，范围 `30..3600` |
+| `LAN_HUB_CLOUD_TIMEOUT_SEC` | `5.0` | 浮点数，范围 `(0, 30]` |
+| `LAN_HUB_GPU_TEMP_WARN_C` | `85.0` | 浮点数，范围 `(0, 150]`（`>=90°C` 升级为 `crit`） |
+| `LAN_HUB_DISK_WARN_PCT` | `90.0` | 浮点数，范围 `(0, 100]`（`>=95%` 升级为 `crit`） |
+
+### 3. 云端 `/api/ingest` 双通道与 Webhook 契约
+
+1. **摘要通道（每次 300s 同步发送）**：`POST /api/ingest`（`Authorization: Bearer <token>`），载荷 `{"results": [{"node_id": "<node_id>", "group": "lan_summary", "metrics": [...], "payload": {"devices_total", "devices_online", "leases_active", "gpu_nodes_online", "max_gpu_temp_c", "max_vram_percent", "updated_at"}}]}`；当不存在在线 GPU 指标时，`metrics` 列表不包含 `max_gpu_temp_c` / `max_vram_percent`（避免空值触发云端浮点校验失败）。
+2. **统一事件契约 v1 通道（仅存在活跃越界或回落恢复事件时追加发送）**：`POST /api/ingest`，载荷 `{"schema_version": 1, "events": [...]}`，每条事件携带 `schema_version=1`、`event_id`、`source="lan_hub"`、`node_id`、`rule_id`（`gpu-overtemp-<id>` / `disk-high-<id>`）、`observed_at`、`severity`（`warn`/`crit`/`info`）、`state`（`firing`/`ok`）、`summary`、`ttl_sec=900`、`labels`、`evidence`。
+3. **本地兜底 Webhook 载荷**：同时包含 `msgtype: "text"` 与 `text: {"content": ...}`（兼容企业微信/钉钉机器人）及顶层结构化字段 `title`、`body`、`level`、`state`（`"firing"` / `"ok"`）、`source: "lan_hub_watchdog"`、`node_id`、`consecutive_failures`、`ts`。
 
 ## 异常与兼容
 
-1. **非 Linux 与 `/proc` 缺失兼容**：在 Windows/macOS 本地开发或容器受限环境中，`/proc/stat`、`/proc/loadavg`、`/proc/meminfo` 或 `/proc/<pid>/*` 不可读时，本机指标自动标注 `degraded: true` 并置空缺失字段，进程列表安全返回空列表，进程扫描期间遇到已退出 PID 自动跳过，不抛出异常。
-2. **首次 CPU 采样无基线**：`cpu_pct` 依赖 `/proc/stat` 两次采样点的 tick 差值，首次采集返回 `null`，从第二次采样起稳定产出百分比。
-3. **动态租约文件缺失**：`/run/dnsmasq.leases` 不存在或暂时不可读时，`lease_file_available` 返回 `false`，设备状态降级标注为 `unknown`，静态档案列表与 WOL 仍完全可用。
-4. **遥测上游故障隔离**：任一远端主机关机、HTTP 超时、返回非 2xx/非 JSON 或 SSH 失败，仅该节点标记 `status: "unreachable"` 并附简短 `error`，不影响本机与其他健康节点展示。
-5. **Tailscale 未安装或执行超时**：`tailnet/status` 与 `tailnet/ping` 统一捕获 `FileNotFoundError`、`TimeoutExpired`、`OSError` 并返回结构化不可用状态，不导致 HTTP 500。
-6. **Pi 5 物理限制**：树莓派本身无 WOL 芯片且无电池 RTC，重启后系统时钟可能短暂漂移，排障时需结合 `uptime_sec` 判断实际运行时长。
+1. **外网断开与云端超时**：`CloudBridge` 绕过宿主机代理直连，统一捕获全部 HTTP/网络/解析异常并仅更新内存字段；本地监控、WOL、关机、Tailnet 观测与离线页面加载不受外网状态影响。
+2. **Webhook 自身可达性的物理极限**：若故障根因是校园网出口整体断网而非云端单点宕机，本地兜底 Webhook 同样无法触达外网告警渠道；此时只能通过内网浏览器顶栏的“云端失联”胶囊与首页告警横幅人工获知。
+3. **进程重启后的状态边界**：因坚持零 SQLite 与 SD 卡零写放大，进程重启后内存 `RingBuffer`、云端看门狗防抖标志及活跃硬件告警表都会重置；若重启期间云端或硬件持续异常，重启后首个越阈周期会重新发送一次告警，不会产生历史积压。
+4. **Tailnet 交叉诊断降级与兼容**：当本机未安装 `tailscale` 或命令超时，`/api/v1/tailnet/status` 返回 `available: false` 且 `diagnostics: {"available": false, "anomalies": [], "summary": {"total": 0, "warn": 0, "info": 0}}`，所有既有顶层字段保持向后兼容。
+5. **非 Linux 与上游遥测隔离**：Windows/macOS 本地开发时 `/proc` 缺失自动降级；任一远端主机关机或 SSH 失败仅该节点标记 `unreachable`，不拖垮其他节点。
 
 ## 备选与取舍
 
 | 备选方案 | 权衡与否决原因 |
 | --- | --- |
-| **第一期自研口令/Cookie 登录体系** | 与用户既有 Casdoor 体系重复造轮子；纯内网阶段反而增加部署门槛（必填密码/密钥环境变量）与维护成本，已决定第一期免登录、二期直接接 Casdoor |
-| **第一期强制公网域名 + DNS-01 TLS 证书** | 当前仅部署于 `dc-pi` Tailscale/局域网内网，引入公网 DNS 与证书续期徒增故障面，已后置到阶段 2 |
-| **Beszel / Uptime Kuma / Prometheus + Grafana** | 长期趋势与告警生态更强，但引入持久化存储与额外组件开销，且不直接集成原生 WOL、`dnsmasq.leases` 融合与按需 `tailscale ping`；若后续规模扩张，仍保留迁移出口 |
+| **完全合并入云端 `monitor-panel`，撤销独立 `lan-hub`** | 云端 `monitor-panel` 具备完善的 SQLite 历史库与统一展示，但物理上位于公网云主机，无法直发局域网二层 WOL 魔术包，也无法在校园网断网时维持局域网内控制与观测；独立部署轻量 `lan-hub` 并做低频摘要上云，在故障隔离上收益更高 |
+| **在 `dc-pi` 直接部署 Prometheus + Alertmanager + Grafana + UpSnap** | 开源监控栈在长期时序查询、PromQL 与告警路由上远强于本项目的纯内存实现，但引入持久化时序库写盘与多容器常驻内存开销，且仍需额外胶水集成 `dnsmasq.leases` 与 Tailnet Inside-Out 诊断；在当前 4 台核心设备的薄契约规模下，纯标准库单进程运维成本明显更低 |
+| **将云端摘要与事件合并在单次 `/api/ingest` 请求体中发送** | 核查 `monitor-panel/app/api/ingest.py` 源码可知其 `if "events" in body` 与 `results` 分支互斥，混发会导致 `results` 被忽略或返回 HTTP 400；拆分为两次独立请求既完全兼容云端现有双契约，又避免改动云端协议 |
 
 ### 重新评估与退出条件
 
-- 当 `lan-hub` 需要暴露到公网、提供给多人协作或增加高危控制动作（远程关机、服务启停、作业调度）时，必须先接入既有 Casdoor OIDC/SSO 并启用 HTTPS，严禁在 `auth_mode=none` 下放开公网或高危强控接口。
-- 当受管主机超过 15 台或需要长期历史时序持久化时，重新评估引入独立轻量时序库或开源监控组件。
+出现以下任一信号时，应推翻当前薄层自建方案或升级架构：
+
+1. **受管主机超过 15 台**，或需要跨重启保留超过 24 小时的细粒度主机/GPU 时序趋势用于容量规划时，迁移至标准时序监控栈（如 VictoriaMetrics / Prometheus + Grafana）。
+2. **需要开放公网访问、多人协作或引入高危编排（如多机 GPU 作业调度）**时，必须先接入既有 Casdoor OIDC/SSO 与 HTTPS，禁止继续在 `LAN_HUB_AUTH_MODE=none` 下扩展控制面。
+3. **云端联动规则超过 10 条或需要复杂静默/值班排班路由**时，将告警路由整体上收至 Alertmanager 或云端专职告警引擎，不再在 `cloud_bridge.py` 中堆积状态机。
 
 ## 验证
 
-### 1. 本地自动化核验命令（零密码环境变量依赖）
+### 1. 自动化检查命令（零密码环境变量、零真实外网）
 
-- `uv run pytest -q`：全量单测与集成测试通过（0 失败、0 警告），覆盖配置免密默认与非 `none` 鉴权拒启、多源设备合并与遥测字段、CPU/磁盘/Top 进程采样与降级、`telemetry.py` 三模式采集与 `:18020/v1/*` 拦截、`tailnet` 双层脱敏与 `ping` 防注入、WOL 102B 魔术包与回环 `UpSnap`、HTTP/SSE 端到端免登录接口及禁用 access log。
-- `uv run lan-hub --check-config`：无需设置任何密码或 TLS 环境变量直接返回退出码 `0`，输出 `auth_mode=none` 与 `tls=False`。
-- `python -S C:\Users\32841\.verdor\daemon\plugins\dev-quality\lib\cli.py audit-tests E:\AllProjects202612\lan-hub\tests --json`：返回 `error_count: 0, blocking_count: 0`。
-- `node C:\Users\32841\.verdor\daemon\plugins\engineering-design\skills\docs-clean\scripts\scan_docs.mjs E:\AllProjects202612\lan-hub --skip-http`：返回 `error: 0, warning: 0`。
-
-### 2. 实机部署后手动核验清单
-
-| 核验项 | 预期结果 |
+| 命令 | 预期结果 |
 | --- | --- |
-| 内网/Tailnet 浏览器打开 `http://<dc-pi-ip>:8443` | 免登录直达面板，显示本机实时指标、Top 进程、设备卡片与 Tailnet 节点表，零外网请求 |
-| 点击设备 `唤醒 (WOL)` | 未配 `upsnap_id` 时成功发送 102B UDP 魔术包唤醒目标机；日志记录 `wake_succeeded` |
-| 切换监控主机选择器 | 可切换查看 `dc-pi` 与已配置 `http_json`/`ssh_readonly` 的主机状态，关机主机优雅显示 `unreachable` |
-| 点击 Tailnet 节点 `[Ping]` | 正确返回延迟 `min/avg/max ms` 与 `direct` / `peer_relay` / `derp` 路径 |
-| 长时间驻留运行 | 无 SQLite 文件生成，无高频 HTTP access log 写入 SD 卡 |
+| `uv run pytest -q` | 全部单测与端到端集成测试 0 失败、0 警告通过（含 `test_cloud_bridge.py`、`test_tailnet.py`、`test_server.py`、`test_backend_upgrade.py` 等） |
+| `uv run lan-hub --check-config` | 退出码 `0`，默认无云端配置与无密码环境变量直接通过校验 |
+| `python -S C:\Users\32841\.verdor\daemon\plugins\dev-quality\lib\cli.py audit-tests E:\AllProjects202612\lan-hub\tests --json` | `error_count: 0, blocking_count: 0` |
+| `node C:\Users\32841\.verdor\daemon\plugins\engineering-design\skills\docs-clean\scripts\scan_docs.mjs E:\AllProjects202612\lan-hub --skip-http` | `error: 0, warning: 0` |
+
+### 2. 实机部署后关键核验点
+
+1. 在校园网 WAN 侧（`eth0`/`wlan0`）访问 `dc-pi:8443` 与 `:8090` 必须被 `pi-router` `nftables` 丢弃，仅 LAN 与 Tailnet 接口可访问。
+2. 未配置 `LAN_HUB_CLOUD_*` 时，顶栏显示“纯内网离线”，抓包确认零外网出站连接。
+3. 配置 `LAN_HUB_CLOUD_HEALTHZ_URL`、`LAN_HUB_CLOUD_INGEST_URL` 与 `LAN_HUB_CLOUD_INGEST_TOKEN` 后，顶栏显示云端延迟且可一键跳转，云端 `monitor-panel` 每 300s 收到 `dc-pi` 的 `lan_summary` 与心跳刷新。
+4. 人为阻断云端探活 3 次后，确认仅触发 1 次本地兜底 Webhook `firing`，恢复后仅触发 1 次 `ok`；检查 `/api/v1/cloud/status` 与 `journalctl -u lan-hub` 无 token 与 webhook URL 泄露。
 
 ## 待确认
 
 | # | 待确认事项 | 是否阻塞阶段 1 实现 | 说明 |
 | --- | --- | :---: | --- |
-| 1 | `dc-pi` 实机部署时的监听地址选择（绑定 Tailnet IP 或 LAN IP，以及 `pi-router` `nftables` 放行条目） | 不阻塞本地开发，阻塞实机上线 | 代码默认 `127.0.0.1:8443`，生产可通过 `LAN_HUB_HOST` 显式调整 |
-| 2 | 各受管主机（`gpu220`、`desktop-dc`、`desktop-jwd`）的只读遥测接入方式确认（`http_json` 端口或 `ssh_readonly` 非特权只读账户） | 不阻塞阶段 1 实现 | 未配置主机默认 `telemetry_mode: none`，不影响本机与其他主机展示 |
-| 3 | `dc-pi` 实机若需复用 `UpSnap`，确认其当前版本号与唤醒 HTTP API 路径模板 | 不阻塞阶段 1 实现 | 未配 `upsnap_id` 时直接走标准库原生 102B UDP 魔术包 |
-| 4 | 阶段 2 对接既有 Casdoor 的具体应用配置（Issuer URL、Client ID、回调域名与公网/HTTPS 入口方案） | 不阻塞阶段 1 实现 | 第一期保持 `auth_mode=none` 纯内网免登录 |
-| 5 | 本设计稿何时由用户确认升格为 `rfc` / `adr` | 不阻塞阶段 1 实现 | 按 `design-er` 纪律，当前保持 `draft`，须经人工确认后再升级 |
+| 1 | `dc-pi` 实机部署时的绑定 IP（Tailnet IP 或 LAN IP）与 `pi-router` `nftables` 阻断双 WAN 入站 `:8443`/`:8090` 规则核验 | 不阻塞本地开发，**阻塞非回环实机上线** | 代码默认安全回环 `127.0.0.1:8443` |
+| 2 | 云端 `monitor-panel` 侧是否已登记 `dc-pi` 节点及 `MONITOR_INGEST_TOKEN` 分发与权限落盘（`0640`） | 不阻塞本地开发，阻塞启用云端上云 | 未配置时默认纯内网离线零请求 |
+| 3 | 本地兜底 Webhook 的具体接收渠道（企微/钉钉/飞书或自建网关） | 不阻塞本地开发，阻塞启用本地兜底告警 | 当前载荷同时兼容企微/钉钉文本格式与标准 JSON 字段 |
+| 4 | 阶段 2 对接既有 Casdoor 的应用参数与公网/HTTPS 方案 | 不阻塞当前阶段 | 当前严格维持 `auth_mode=none` 内网隔离 |
+| 5 | 本设计稿评审通过后由人工拍板升格为 `adr` | 不阻塞当前阶段 | 当前处于 `rfc` 评审态，须经人工确认后再升级 `adr` |

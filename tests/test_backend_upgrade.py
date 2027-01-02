@@ -735,6 +735,8 @@ def test_ui_config_shutdown_and_wake_repeat(
         "wol_repeat": 4,
         "auth_mode": "none",
         "metrics_interval_sec": 10,
+        "cloud_panel_url": "",
+        "cloud_bridge_enabled": False,
     }
 
     # POST wake 传递 repeat

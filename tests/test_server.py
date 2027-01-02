@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from lan_hub.actions import UpSnapClient
+from lan_hub.cloud_bridge import CloudBridge
 from lan_hub.config import HubConfig
 from lan_hub.server import LanHubService
 from lan_hub.tailnet import TailnetClient, assert_no_sensitive_keys
@@ -242,6 +243,8 @@ def test_offline_index_and_healthz_auth_mode_none(
     assert 'data-theme="dark"' in body
     assert 'id="shutdownModal"' in body
     assert "/api/v1/ui-config" in body
+    assert "/api/v1/cloud/status" in body
+    assert 'id="cloudStatusChip"' in body
     assert "/shutdown" in body
     assert '<circle cx="12" cy="12" r="3.4" fill="var(--accent)"/>' in body
 
@@ -258,14 +261,23 @@ def test_offline_index_and_healthz_auth_mode_none(
     assert not any("GET /" in msg or "GET /healthz" in msg for msg in log_handler.messages)
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/api/v1/auth/login", {"password": "x"}),
+        ("GET", "/api/v1/auth/me", None),
+        ("POST", "/api/v1/auth/logout", None),
+        ("GET", "/api/v1/devices/desktop-dc/desktop-status", None),
+    ],
+)
 def test_removed_auth_and_tailremote_endpoints_return_404(
     hub_env: tuple[LanHubService, int, _ListHandler, list[str]],
+    method: str,
+    path: str,
+    body: dict[str, Any] | None,
 ) -> None:
     _, port, _, _ = hub_env
-    assert _request(port, "POST", "/api/v1/auth/login", body={"password": "x"})[0] == 404
-    assert _request(port, "GET", "/api/v1/auth/me")[0] == 404
-    assert _request(port, "POST", "/api/v1/auth/logout")[0] == 404
-    assert _request(port, "GET", "/api/v1/devices/desktop-dc/desktop-status")[0] == 404
+    assert _request(port, method, path, body=body)[0] == 404
 
 
 def test_lan_only_core_endpoints_and_sse(
@@ -440,5 +452,130 @@ devices:
         snaps = service.state.telemetry_collector.collect_all(records, force_refresh=True)
         assert snaps[0]["status"] == "ok"
         assert calls[0] == 2
+    finally:
+        service.stop()
+
+
+def test_cloud_status_ui_config_and_tailnet_diagnostics_endpoints(tmp_path: Path) -> None:
+    inv = tmp_path / "inventory.json"
+    inv.write_text('{"devices":[]}', encoding="utf-8")
+    dev_yaml = tmp_path / "devices.yaml"
+    dev_yaml.write_text(
+        """
+devices:
+  - device_id: dc-pi
+    name: Raspberry Pi
+    role: router
+    ip: 192.168.220.1
+    tailnet_ip: 100.64.0.1
+    telemetry_mode: local
+  - device_id: desktop-dc
+    name: Desktop DC
+    role: workstation
+    ip: 192.168.220.10
+    tailnet_ip: 100.64.0.10
+    telemetry_mode: http_json
+    telemetry_url: http://192.168.220.10:18025/api/status
+""",
+        encoding="utf-8",
+    )
+
+    cfg = HubConfig(
+        host="127.0.0.1",
+        port=_pick_free_port(),
+        inventory_path=inv,
+        devices_path=dev_yaml,
+        dnsmasq_leases_path=tmp_path / "missing.leases",
+        cloud_panel_url="https://monitor.dc-sy.cn",
+        cloud_healthz_url="https://monitor.dc-sy.cn/api/healthz",
+        cloud_alert_webhook_url="https://hook.example.test/secret-hook",
+        cloud_ingest_url="https://monitor.dc-sy.cn/api/ingest",
+        cloud_ingest_token="secret-ingest-tok",
+    )
+
+    def fake_cloud_http(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: bytes | None,
+        timeout: float,
+    ) -> tuple[int, str]:
+        return 200, json.dumps({"ok": True, "mode": "live", "version": "2.0.0"})
+
+    bridge = CloudBridge(cfg, http_transport=fake_cloud_http)
+    bridge.check_cloud_health()
+
+    ts_client = TailnetClient(
+        runner=lambda cmd, timeout: (
+            0,
+            json.dumps(
+                {
+                    "Version": "1.106.6",
+                    "BackendState": "Running",
+                    "Self": {
+                        "HostName": "dc-pi",
+                        "OS": "linux",
+                        "TailscaleIPs": ["100.64.0.1"],
+                        "Online": True,
+                    },
+                    "Peer": {
+                        "nodekey:p1": {
+                            "HostName": "desktop-dc",
+                            "OS": "windows",
+                            "TailscaleIPs": ["100.64.0.10"],
+                            "Online": True,
+                            "Active": True,
+                            "CurAddr": "",
+                            "Relay": "sha",
+                        }
+                    },
+                }
+            ),
+            "",
+        ),
+        expected_version="1.106.6",
+    )
+    tel_collector = TelemetryCollector(
+        host_metrics_collector=lambda: {"timestamp": 1.0, "cpu_pct": 10.0, "mem_used_pct": 20.0},
+        process_collector=lambda limit: [],
+        http_transport=lambda url, timeout: (200, json.dumps({"cpu_pct": 30.0, "mem_used_pct": 40.0})),
+        cache_ttl_sec=0.0,
+    )
+
+    service = LanHubService(
+        cfg,
+        tailnet_client=ts_client,
+        telemetry_collector=tel_collector,
+        cloud_bridge=bridge,
+        start_sampler=False,
+    )
+    service.start()
+    port = int(service.server_address[1])
+    try:
+        st_cloud, _, body_cloud = _request(port, "GET", "/api/v1/cloud/status")
+        assert st_cloud == 200
+        cloud = json.loads(body_cloud)
+        assert cloud["enabled"] is True
+        assert cloud["status"] == "ok"
+        assert cloud["cloud_mode"] == "live"
+        assert cloud["cloud_version"] == "2.0.0"
+        assert cloud["panel_url"] == "https://monitor.dc-sy.cn"
+        assert cloud["ingest_enabled"] is True
+        assert "secret-ingest-tok" not in body_cloud
+        assert "secret-hook" not in body_cloud
+
+        st_ui, _, body_ui = _request(port, "GET", "/api/v1/ui-config")
+        assert st_ui == 200
+        ui_cfg = json.loads(body_ui)
+        assert ui_cfg["cloud_panel_url"] == "https://monitor.dc-sy.cn"
+        assert ui_cfg["cloud_bridge_enabled"] is True
+
+        st_tn, _, body_tn = _request(port, "GET", "/api/v1/tailnet/status")
+        assert st_tn == 200
+        tn = json.loads(body_tn)
+        assert_no_sensitive_keys(tn)
+        assert tn["diagnostics"]["available"] is True
+        kinds = {(a["device_id"], a["kind"]) for a in tn["diagnostics"]["anomalies"]}
+        assert ("desktop-dc", "lan_derp_degraded") in kinds
     finally:
         service.stop()

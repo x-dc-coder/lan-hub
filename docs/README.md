@@ -24,7 +24,7 @@
 
 | 编号 | 文档 | Scope | 阶段状态 |
 | --- | --- | --- | --- |
-| `0001` | [lan-hub 局域网本地中控面板架构设计](./engineering/design/0001-core-lan-hub-architecture.md) | `core` | `draft` |
+| `0001` | [lan-hub 局域网本地中控面板架构设计](./engineering/design/0001-core-lan-hub-architecture.md) | `core` | `rfc` |
 
 ### 规范模式（`spec/`）
 

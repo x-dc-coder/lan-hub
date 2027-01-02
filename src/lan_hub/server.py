@@ -18,10 +18,11 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from lan_hub.actions import ActionError, UpSnapClient, shutdown_device
+from lan_hub.cloud_bridge import CloudBridge
 from lan_hub.config import HubConfig
 from lan_hub.devices import DeviceRecord, load_device_records, normalize_shutdown_mode
 from lan_hub.metrics import HostMetricsCollector, RingBuffer, format_sse_event
-from lan_hub.tailnet import TailnetClient
+from lan_hub.tailnet import TailnetClient, diagnose_lan_tailnet
 from lan_hub.telemetry import TelemetryCollector
 
 APP_VERSION = "0.1.0"
@@ -54,6 +55,7 @@ class LanHubState:
         tailnet_client: TailnetClient | None = None,
         metrics_collector: MetricsCollector | None = None,
         telemetry_collector: TelemetryCollector | None = None,
+        cloud_bridge: CloudBridge | None = None,
         clock: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
         logger: logging.Logger | None = None,
@@ -103,6 +105,16 @@ class LanHubState:
             )
             if telemetry_collector is None
             else telemetry_collector
+        )
+        self.cloud_bridge = (
+            CloudBridge(
+                config,
+                clock=clock,
+                monotonic=monotonic,
+                logger=self.logger,
+            )
+            if cloud_bridge is None
+            else cloud_bridge
         )
         self.stop_event = threading.Event()
         self.sample_cond = threading.Condition()
@@ -315,8 +327,14 @@ class LanHubHandler(BaseHTTPRequestHandler):
                     "wol_repeat": state.config.wol_repeat,
                     "auth_mode": state.config.auth_mode,
                     "metrics_interval_sec": state.config.metrics_interval_sec,
+                    "cloud_panel_url": state.config.cloud_panel_url,
+                    "cloud_bridge_enabled": state.cloud_bridge.enabled,
                 },
             )
+            return
+
+        if path == "/api/v1/cloud/status":
+            self._send_json(HTTPStatus.OK, state.cloud_bridge.snapshot())
             return
 
         if path == "/api/v1/devices":
@@ -358,7 +376,11 @@ class LanHubHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/v1/tailnet/status":
-            self._send_json(HTTPStatus.OK, state.tailnet_client.get_status())
+            ts_status = dict(state.tailnet_client.get_status())
+            records, _, _ = state.load_devices()
+            nodes = state.telemetry_collector.collect_all(records)
+            ts_status["diagnostics"] = diagnose_lan_tailnet(records, nodes, ts_status)
+            self._send_json(HTTPStatus.OK, ts_status)
             return
 
         if path == "/api/v1/metrics/recent":
@@ -577,6 +599,7 @@ class LanHubService:
         tailnet_client: TailnetClient | None = None,
         metrics_collector: MetricsCollector | None = None,
         telemetry_collector: TelemetryCollector | None = None,
+        cloud_bridge: CloudBridge | None = None,
         logger: logging.Logger | None = None,
         start_sampler: bool = True,
     ) -> None:
@@ -586,6 +609,7 @@ class LanHubService:
             tailnet_client=tailnet_client,
             metrics_collector=metrics_collector,
             telemetry_collector=telemetry_collector,
+            cloud_bridge=cloud_bridge,
             logger=logger,
         )
         self.httpd = LanHubHTTPServer((config.host, config.port), LanHubHandler, self.state)
@@ -602,6 +626,7 @@ class LanHubService:
         self._start_sampler = start_sampler
         self._server_thread: threading.Thread | None = None
         self._sampler_thread: threading.Thread | None = None
+        self._cloud_thread: threading.Thread | None = None
         self._stopped = False
 
     @property
@@ -656,6 +681,39 @@ class LanHubService:
                 self.state.logger.error(f"tailnet_sampler_error: {exc}")
             self.state.stop_event.wait(timeout=interval)
 
+    def _cloud_bridge_loop(self) -> None:
+        """独立云端桥接线程：按配置节拍探活与低频上云，绝不阻塞本地 10s 采样。"""
+        while not self.state.stop_event.is_set():
+            try:
+                def _load_devices_only() -> list[DeviceRecord]:
+                    records, _, _ = self.state.load_devices()
+                    return records
+
+                def _load_telemetry() -> list[dict[str, Any]]:
+                    records, _, _ = self.state.load_devices()
+                    return self.state.telemetry_collector.collect_all(records)
+
+                self.state.cloud_bridge.tick(
+                    _load_devices_only,
+                    _load_telemetry,
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.state.logger.error(f"cloud_bridge_error: {type(exc).__name__}")
+            self.state.stop_event.wait(timeout=2.0)
+
+    def _start_cloud_thread_if_enabled(self) -> None:
+        if (
+            self._start_sampler
+            and self.state.cloud_bridge.enabled
+            and self._cloud_thread is None
+        ):
+            self._cloud_thread = threading.Thread(
+                target=self._cloud_bridge_loop,
+                name="lan-hub-cloud-bridge",
+                daemon=True,
+            )
+            self._cloud_thread.start()
+
     def start(self) -> None:
         if self._start_sampler and self._sampler_thread is None:
             self._sampler_thread = threading.Thread(
@@ -664,6 +722,7 @@ class LanHubService:
                 daemon=True,
             )
             self._sampler_thread.start()
+        self._start_cloud_thread_if_enabled()
         if self._server_thread is None:
             self._server_thread = threading.Thread(
                 target=self.httpd.serve_forever,
@@ -686,6 +745,8 @@ class LanHubService:
         self.httpd.server_close()
         if self._sampler_thread is not None:
             self._sampler_thread.join(timeout=2.0)
+        if self._cloud_thread is not None:
+            self._cloud_thread.join(timeout=2.0)
 
     def run_forever(self) -> None:
         def _handle_signal(_signum: int, _frame: Any) -> None:
@@ -704,6 +765,7 @@ class LanHubService:
                 daemon=True,
             )
             self._sampler_thread.start()
+        self._start_cloud_thread_if_enabled()
 
         host, port = self.server_address
         scheme = "https" if self.state.config.tls_enabled else "http"

@@ -7,10 +7,12 @@ import subprocess
 
 import pytest
 
+from lan_hub.devices import DeviceRecord
 from lan_hub.tailnet import (
     TailnetClient,
     assert_no_sensitive_keys,
     classify_connection_path,
+    diagnose_lan_tailnet,
     parse_tailscale_ping_output,
     ping_tailnet_peer,
     validate_ping_target,
@@ -308,3 +310,135 @@ def test_tailnet_client_ttl_cache_swr_and_default_uncached() -> None:
             break
         time.sleep(0.01)
     assert ver == "1.106.7"
+
+
+def test_diagnose_lan_tailnet_detects_offline_derp_and_version_drift() -> None:
+    devices = [
+        DeviceRecord(
+            device_id="dc-pi",
+            name="Raspberry Pi",
+            role="router",
+            ip="192.168.220.1",
+            mac=None,
+            tailnet_ip="100.64.0.1",
+            source="devices.yaml",
+            lease_state="unknown",
+            capabilities=("monitor",),
+            telemetry_mode="local",
+        ),
+        DeviceRecord(
+            device_id="desktop-dc",
+            name="Desktop DC",
+            role="workstation",
+            ip="192.168.220.10",
+            mac="aa:bb:cc:dd:ee:01",
+            tailnet_ip="100.64.0.10",
+            source="devices.yaml",
+            lease_state="active",
+            capabilities=("wol",),
+            telemetry_mode="ssh_readonly",
+        ),
+        DeviceRecord(
+            device_id="gpu220",
+            name="GPU 220",
+            role="gpu",
+            ip="192.168.220.22",
+            mac="aa:bb:cc:dd:ee:22",
+            tailnet_ip="100.64.0.22",
+            source="devices.yaml",
+            lease_state="absent",
+            capabilities=("monitor",),
+            telemetry_mode="http_json",
+        ),
+        DeviceRecord(
+            device_id="desktop-jwd",
+            name="Desktop JWD",
+            role="workstation",
+            ip="192.168.220.11",
+            mac="aa:bb:cc:dd:ee:02",
+            tailnet_ip="100.64.0.11",
+            source="devices.yaml",
+            lease_state="absent",
+            capabilities=("wol",),
+            telemetry_mode="none",
+        ),
+        DeviceRecord(
+            device_id="lease-aabbcc",
+            name="phone",
+            role="dynamic",
+            ip="192.168.220.99",
+            mac="aa:bb:cc:00:00:01",
+            tailnet_ip=None,
+            source="dnsmasq",
+            lease_state="active",
+            capabilities=(),
+            telemetry_mode="none",
+        ),
+    ]
+    telemetry_nodes = [
+        {"device_id": "dc-pi", "status": "ok"},
+        {"device_id": "desktop-dc", "status": "ok"},
+        {"device_id": "gpu220", "status": "ok"},
+        {"device_id": "desktop-jwd", "status": "unconfigured"},
+    ]
+    tailnet_status = {
+        "available": True,
+        "expected_version": "1.106.6",
+        "actual_version": "1.104.0",
+        "version_match": False,
+        "self": {
+            "hostname": "dc-pi",
+            "display_name": "dc-pi",
+            "tailscale_ips": ["100.64.0.1"],
+            "online": True,
+            "version_matches_expected": False,
+        },
+        "peers": [
+            {
+                "hostname": "desktop-dc",
+                "display_name": "desktop-dc",
+                "tailscale_ips": ["100.64.0.10"],
+                "online": True,
+                "path_type": "derp",
+                "version_matches_expected": False,
+            },
+            {
+                "hostname": "gpu220",
+                "display_name": "gpu220",
+                "tailscale_ips": ["100.64.0.22"],
+                "online": False,
+                "path_type": "none",
+            },
+            {
+                "hostname": "desktop-jwd",
+                "display_name": "desktop-jwd",
+                "tailscale_ips": ["100.64.0.11"],
+                "online": False,
+                "path_type": "none",
+            },
+        ],
+    }
+
+    diag = diagnose_lan_tailnet(devices, telemetry_nodes, tailnet_status)
+    assert diag["available"] is True
+    by_key = {(a["device_id"], a["kind"]): a for a in diag["anomalies"]}
+
+    # gpu220 遥测可达但 Tailnet 离线 -> lan_online_tailnet_offline
+    assert ("gpu220", "lan_online_tailnet_offline") in by_key
+    assert by_key[("gpu220", "lan_online_tailnet_offline")]["severity"] == "warn"
+    # desktop-dc 同局域网在线但走 DERP -> lan_derp_degraded
+    assert ("desktop-dc", "lan_derp_degraded") in by_key
+    assert by_key[("desktop-dc", "lan_derp_degraded")]["severity"] == "warn"
+    # dc-pi 与 desktop-dc 版本漂移 -> tailscale_version_drift
+    assert ("dc-pi", "tailscale_version_drift") in by_key
+    assert by_key[("dc-pi", "tailscale_version_drift")]["severity"] == "info"
+    assert ("desktop-dc", "tailscale_version_drift") in by_key
+    # dc-pi 本机在线不误报离线；desktop-jwd 关机不误报；dynamic 租约不误报
+    assert ("dc-pi", "lan_online_tailnet_offline") not in by_key
+    assert all(a["device_id"] != "desktop-jwd" for a in diag["anomalies"])
+    assert all(a["device_id"] != "lease-aabbcc" for a in diag["anomalies"])
+
+    # Tailnet 不可用时安全降级
+    unavail = diagnose_lan_tailnet(devices, telemetry_nodes, {"available": False, "peers": []})
+    assert unavail["available"] is False
+    assert unavail["anomalies"] == []

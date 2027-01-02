@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 from lan_hub.config import DEFAULT_PING_TIMEOUT_SEC, DEFAULT_TAILSCALE_EXPECTED_VERSION
+from lan_hub.devices import DeviceRecord
 
 _FORBIDDEN_VALUE_MARKERS = ("nodekey:", "mkey:", "privkey:")
 _ALLOWED_PEER_PATHS = ("direct", "peer_relay", "derp", "idle", "none")
@@ -279,10 +280,16 @@ def _extract_safe_ips(raw_ips: Any) -> list[str]:
     return [str(ip).strip() for ip in raw_ips if isinstance(ip, str) and ip.strip()]
 
 
-def _extract_node_view(node: dict[str, Any], *, is_self: bool = False) -> dict[str, Any]:
+def _extract_node_view(
+    node: dict[str, Any],
+    *,
+    is_self: bool = False,
+    expected_version: str = "",
+) -> dict[str, Any]:
     """第一层白名单：仅抽取明确允许的非敏感展示字段。"""
     hostname = str(node.get("HostName") or "").strip()
     dns_name = str(node.get("DNSName") or "").strip().rstrip(".")
+    node_version = str(node.get("Version") or "").strip() or None
     view: dict[str, Any] = {
         "hostname": hostname,
         "display_name": _derive_display_name(hostname, dns_name),
@@ -292,6 +299,9 @@ def _extract_node_view(node: dict[str, Any], *, is_self: bool = False) -> dict[s
         "online": bool(node.get("Online", False)),
         "exit_node": bool(node.get("ExitNode", False)),
     }
+    if node_version is not None:
+        view["version"] = node_version
+        view["version_matches_expected"] = _compare_version(node_version, expected_version)
     if not is_self:
         path_type = classify_connection_path(node)
         view["active"] = bool(node.get("Active", False))
@@ -312,6 +322,176 @@ def _compare_version(actual: str | None, expected: str) -> bool | None:
     actual_base = actual.strip().split("-", 1)[0]
     expected_base = expected.strip().split("-", 1)[0]
     return actual_base == expected_base
+
+
+def _norm_key(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def diagnose_lan_tailnet(
+    devices: list[DeviceRecord],
+    telemetry_nodes: list[dict[str, Any]],
+    tailnet_status: dict[str, Any],
+) -> dict[str, Any]:
+    """Inside-Out 局域网二层/遥测与 Tailnet 节点交叉诊断（纯函数、无副作用）。"""
+    if not isinstance(tailnet_status, dict) or not tailnet_status.get("available"):
+        return {
+            "available": False,
+            "anomalies": [],
+            "summary": {"total": 0, "warn": 0, "info": 0},
+        }
+
+    expected_ver = str(
+        tailnet_status.get("expected_version") or DEFAULT_TAILSCALE_EXPECTED_VERSION
+    ).strip()
+    telemetry_by_id: dict[str, dict[str, Any]] = {}
+    for item in telemetry_nodes:
+        if isinstance(item, dict) and item.get("device_id"):
+            telemetry_by_id[str(item["device_id"])] = item
+
+    # 建立 Tailnet 节点（含 self 与 peers）多维匹配索引
+    nodes_by_ip: dict[str, tuple[dict[str, Any], bool]] = {}
+    nodes_by_name: dict[str, tuple[dict[str, Any], bool]] = {}
+    all_tn_nodes: list[tuple[dict[str, Any], bool]] = []
+
+    self_node = tailnet_status.get("self")
+    if isinstance(self_node, dict):
+        all_tn_nodes.append((self_node, True))
+    peers = tailnet_status.get("peers")
+    if isinstance(peers, list):
+        for peer in peers:
+            if isinstance(peer, dict):
+                all_tn_nodes.append((peer, False))
+
+    for node, is_self in all_tn_nodes:
+        for ip in node.get("tailscale_ips") or []:
+            key = _norm_key(ip)
+            if key:
+                nodes_by_ip[key] = (node, is_self)
+        for field in ("display_name", "hostname"):
+            key = _norm_key(node.get(field))
+            if key and key not in nodes_by_name:
+                nodes_by_name[key] = (node, is_self)
+        dns_name = str(node.get("dns_name") or "").strip().rstrip(".")
+        if dns_name:
+            short_dns = _norm_key(dns_name.split(".", 1)[0])
+            if short_dns and short_dns not in nodes_by_name:
+                nodes_by_name[short_dns] = (node, is_self)
+
+    anomalies: list[dict[str, Any]] = []
+    managed_by_ip: dict[str, DeviceRecord] = {}
+    managed_by_name: dict[str, DeviceRecord] = {}
+
+    for dev in devices:
+        if dev.role == "dynamic":
+            continue
+        if dev.tailnet_ip:
+            managed_by_ip[_norm_key(dev.tailnet_ip)] = dev
+        managed_by_name[_norm_key(dev.device_id)] = dev
+        if dev.name:
+            managed_by_name.setdefault(_norm_key(dev.name), dev)
+
+        tel = telemetry_by_id.get(dev.device_id)
+        lan_online = (dev.lease_state == "active") or (
+            isinstance(tel, dict) and tel.get("status") == "ok"
+        )
+        if not lan_online:
+            continue
+
+        matched: tuple[dict[str, Any], bool] | None = None
+        if dev.tailnet_ip:
+            matched = nodes_by_ip.get(_norm_key(dev.tailnet_ip))
+        if matched is None:
+            matched = nodes_by_name.get(_norm_key(dev.device_id))
+        if matched is None and dev.name:
+            matched = nodes_by_name.get(_norm_key(dev.name))
+
+        if matched is None or not bool(matched[0].get("online")):
+            detail = (
+                "设备在局域网在线，但 Tailnet 中未找到对应节点"
+                if matched is None
+                else "设备在局域网在线，但 Tailnet 状态为离线"
+            )
+            anomalies.append(
+                {
+                    "device_id": dev.device_id,
+                    "name": dev.name,
+                    "kind": "lan_online_tailnet_offline",
+                    "severity": "warn",
+                    "detail": detail,
+                }
+            )
+            continue
+
+        peer_node, is_self = matched
+        if not is_self and str(peer_node.get("path_type") or "") == "derp":
+            relay = str(peer_node.get("relay") or "").strip()
+            relay_note = f"（中继 {relay}）" if relay else ""
+            anomalies.append(
+                {
+                    "device_id": dev.device_id,
+                    "name": dev.name,
+                    "kind": "lan_derp_degraded",
+                    "severity": "warn",
+                    "detail": f"同局域网在线设备经 DERP 中继通信{relay_note}，未建立局域网直连",
+                }
+            )
+
+    # 3. 检查在线节点版本漂移
+    drift_seen: set[str] = set()
+    for node, is_self in all_tn_nodes:
+        if not bool(node.get("online")):
+            continue
+        ver_match = node.get("version_matches_expected")
+        if ver_match is None and is_self:
+            ver_match = tailnet_status.get("version_match")
+        if ver_match is not False:
+            continue
+
+        dev_match: DeviceRecord | None = None
+        for ip in node.get("tailscale_ips") or []:
+            dev_match = managed_by_ip.get(_norm_key(ip))
+            if dev_match is not None:
+                break
+        if dev_match is None:
+            for field in ("display_name", "hostname"):
+                dev_match = managed_by_name.get(_norm_key(node.get(field)))
+                if dev_match is not None:
+                    break
+
+        dev_id = (
+            dev_match.device_id
+            if dev_match is not None
+            else str(node.get("display_name") or node.get("hostname") or "unknown")
+        )
+        dev_name = dev_match.name if dev_match is not None else dev_id
+        if dev_id in drift_seen:
+            continue
+        drift_seen.add(dev_id)
+
+        actual_ver = str(
+            node.get("version") or (tailnet_status.get("actual_version") if is_self else "") or ""
+        ).strip()
+        ver_desc = f"当前 {actual_ver}，" if actual_ver else ""
+        anomalies.append(
+            {
+                "device_id": dev_id,
+                "name": dev_name,
+                "kind": "tailscale_version_drift",
+                "severity": "info",
+                "detail": f"Tailscale 版本偏离基线（{ver_desc}期望 {expected_ver}）",
+            }
+        )
+
+    return {
+        "available": True,
+        "anomalies": anomalies,
+        "summary": {
+            "total": len(anomalies),
+            "warn": sum(1 for a in anomalies if a["severity"] == "warn"),
+            "info": sum(1 for a in anomalies if a["severity"] == "info"),
+        },
+    }
 
 
 class TailnetClient:
@@ -390,14 +570,28 @@ class TailnetClient:
             return self._unavailable("tailscale status 输出根结构非法")
 
         self_raw = raw.get("Self")
-        self_view = _extract_node_view(self_raw, is_self=True) if isinstance(self_raw, dict) else None
+        self_view = (
+            _extract_node_view(
+                self_raw,
+                is_self=True,
+                expected_version=self._expected_version,
+            )
+            if isinstance(self_raw, dict)
+            else None
+        )
 
         peers_raw = raw.get("Peer")
         peers: list[dict[str, Any]] = []
         if isinstance(peers_raw, dict):
             for peer_obj in peers_raw.values():
                 if isinstance(peer_obj, dict):
-                    peers.append(_extract_node_view(peer_obj, is_self=False))
+                    peers.append(
+                        _extract_node_view(
+                            peer_obj,
+                            is_self=False,
+                            expected_version=self._expected_version,
+                        )
+                    )
         peers.sort(
             key=lambda item: (
                 not item["online"],
@@ -408,6 +602,9 @@ class TailnetClient:
         actual_version = str(raw.get("Version") or "").strip() or None
         if actual_version is None and isinstance(self_raw, dict):
             actual_version = str(self_raw.get("Version") or "").strip() or None
+        version_match = _compare_version(actual_version, self._expected_version)
+        if self_view is not None and "version_matches_expected" not in self_view:
+            self_view["version_matches_expected"] = version_match
 
         result: dict[str, Any] = {
             "available": True,
@@ -415,7 +612,7 @@ class TailnetClient:
             "backend_state": str(raw.get("BackendState") or "").strip() or None,
             "actual_version": actual_version,
             "expected_version": self._expected_version,
-            "version_match": _compare_version(actual_version, self._expected_version),
+            "version_match": version_match,
             "self": self_view,
             "peers": peers,
             "summary": {

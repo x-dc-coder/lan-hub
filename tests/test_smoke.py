@@ -135,6 +135,18 @@ def test_cli_check_config_zero_secret_defaults(
         "LAN_HUB_PROCESS_TOP_N",
         "LAN_HUB_TELEMETRY_TIMEOUT_SEC",
         "LAN_HUB_PING_TIMEOUT_SEC",
+        "LAN_HUB_NODE_ID",
+        "LAN_HUB_CLOUD_PANEL_URL",
+        "LAN_HUB_CLOUD_HEALTHZ_URL",
+        "LAN_HUB_CLOUD_CHECK_INTERVAL_SEC",
+        "LAN_HUB_CLOUD_FAIL_THRESHOLD",
+        "LAN_HUB_CLOUD_ALERT_WEBHOOK_URL",
+        "LAN_HUB_CLOUD_INGEST_URL",
+        "LAN_HUB_CLOUD_INGEST_TOKEN",
+        "LAN_HUB_CLOUD_SYNC_INTERVAL_SEC",
+        "LAN_HUB_CLOUD_TIMEOUT_SEC",
+        "LAN_HUB_GPU_TEMP_WARN_C",
+        "LAN_HUB_DISK_WARN_PCT",
     ):
         monkeypatch.delenv(env_key, raising=False)
     assert lan_hub.main(["--check-config"]) == 0

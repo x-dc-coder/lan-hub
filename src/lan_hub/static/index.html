@@ -282,6 +282,61 @@
       white-space: nowrap;
     }
 
+    .cloud-chip.is-link:hover {
+      border-color: var(--border-strong);
+      background-color: var(--bg-hover);
+    }
+
+    .cloud-chip.is-offline {
+      color: var(--text-secondary);
+    }
+
+    .cloud-chip.is-warn {
+      border-color: var(--warn-border);
+      background-color: var(--warn-bg);
+      color: var(--warn-text);
+    }
+
+    .cloud-chip.is-danger {
+      border-color: var(--danger-border);
+      background-color: var(--danger-bg);
+      color: var(--danger-text);
+    }
+
+    .diag-list {
+      display: flex;
+      flex-direction: column;
+      border-bottom: 1px solid var(--border);
+      background-color: var(--bg-canvas);
+    }
+
+    .diag-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+
+    .diag-item:last-child {
+      border-bottom: none;
+    }
+
+    .diag-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .diag-detail {
+      color: var(--text-secondary);
+    }
+
     .topbar-time {
       font-size: 12px;
       color: var(--text-secondary);
@@ -1706,7 +1761,8 @@
       .brand-subnet,
       .topbar-time,
       .topbar-sep,
-      .theme-segmented {
+      .theme-segmented,
+      .cloud-chip.is-offline {
         display: none;
       }
       .mobile-theme-btn {
@@ -1819,6 +1875,13 @@
       </div>
 
       <div class="topbar-right">
+        <span id="cloudChipHost">
+          <span class="status-chip mono cloud-chip is-offline" id="cloudStatusChip" title="云端联动状态">
+            <span class="dot dot-off" aria-hidden="true"></span>
+            <span>纯内网离线</span>
+          </span>
+        </span>
+
         <div class="status-chip mono" id="topStatusChip" title="在线核心设备">
           <span class="dot dot-off" id="topStatusDot" aria-hidden="true"></span>
           <span id="topStatusText">—/—</span>
@@ -1931,6 +1994,12 @@
         device: "设备"
       };
 
+      const DIAG_LABELS = {
+        lan_online_tailnet_offline: { label: "内网在线/尾网离线", cls: "badge-warn" },
+        lan_derp_degraded: { label: "直连降级 DERP", cls: "badge-warn" },
+        tailscale_version_drift: { label: "版本漂移", cls: "badge-role" }
+      };
+
       function getInitialParams() {
         const sp = new URLSearchParams(window.location.search);
         const qTheme = sp.get("theme");
@@ -1971,7 +2040,24 @@
           version: "",
           subnet_cidr: "",
           upsnap_public_url: "",
-          metrics_interval_sec: 10
+          metrics_interval_sec: 10,
+          cloud_panel_url: "",
+          cloud_bridge_enabled: false
+        },
+        cloud: {
+          enabled: false,
+          status: "unconfigured",
+          latency_ms: null,
+          cloud_mode: null,
+          cloud_version: null,
+          consecutive_failures: 0,
+          last_checked_at: null,
+          error: null,
+          panel_url: "",
+          ingest_enabled: false,
+          last_ingest_at: null,
+          last_ingest_ok: null,
+          last_ingest_error: null
         },
         devicesMeta: [],
         nodes: [],
@@ -2473,6 +2559,42 @@
         const subnetEl = document.getElementById("brandSubnet");
         subnetEl.textContent = state.uiConfig.subnet_cidr || "—";
 
+        const cloudHost = document.getElementById("cloudChipHost");
+        if (cloudHost) {
+          const c = state.cloud || {};
+          const panelHref = safeHttpUrl(c.panel_url || state.uiConfig.cloud_panel_url || "");
+          const hasCloud = Boolean(c.enabled || state.uiConfig.cloud_bridge_enabled || panelHref);
+          if (!hasCloud) {
+            cloudHost.innerHTML = `<span class="status-chip mono cloud-chip is-offline" id="cloudStatusChip" title="未配置云端联动，运行于纯内网离线模式"><span class="dot dot-off" aria-hidden="true"></span><span>纯内网离线</span></span>`;
+          } else {
+            const st = c.status || "unconfigured";
+            let dotCls = "dot-off";
+            let extraCls = "";
+            let text = "云端面板";
+            if (st === "ok") {
+              dotCls = "dot-ok";
+              text = typeof c.latency_ms === "number" ? ("云端 " + Math.round(c.latency_ms) + "ms") : "云端正常";
+            } else if (st === "degraded") {
+              dotCls = "dot-warn";
+              extraCls = "is-warn";
+              text = "云端降级";
+            } else if (st === "unreachable") {
+              dotCls = "dot-err";
+              extraCls = "is-danger";
+              text = "云端失联";
+            }
+            const titleText = c.error
+              ? ("云端状态：" + c.error)
+              : (c.cloud_mode ? ("云端模式：" + c.cloud_mode + (c.cloud_version ? (" v" + c.cloud_version) : "")) : "打开云端 monitor-panel");
+            const inner = `<span class="dot ${dotCls}" aria-hidden="true"></span><span>${esc(text)}</span>${panelHref ? ICONS.external : ""}`;
+            if (panelHref) {
+              cloudHost.innerHTML = `<a class="status-chip mono cloud-chip is-link ${extraCls}" id="cloudStatusChip" href="${esc(panelHref)}" target="_blank" rel="noopener noreferrer" title="${esc(titleText)}">${inner}</a>`;
+            } else {
+              cloudHost.innerHTML = `<span class="status-chip mono cloud-chip ${extraCls}" id="cloudStatusChip" title="${esc(titleText)}">${inner}</span>`;
+            }
+          }
+        }
+
         const devices = getMergedDevices();
         const onlineCount = devices.filter((d) => getDeviceVisualStatus(d) === "online").length;
         const totalCount = devices.length;
@@ -2857,9 +2979,17 @@
         const tnNodes = buildTailnetNodes();
         const tnOnlineNodes = tnNodes.filter((n) => n.online);
 
-        const bannerHtml = state.globalError
+        const cloudAlertHtml = (state.cloud && (state.cloud.status === "unreachable" || state.cloud.status === "degraded"))
+          ? `<div class="banner ${state.cloud.status === "unreachable" ? "is-danger" : ""}">云端 monitor-panel ${state.cloud.status === "unreachable" ? ("探活失联（连续失败 " + Number(state.cloud.consecutive_failures || 0) + " 次）") : "处于降级态"}${state.cloud.error ? ("：" + esc(state.cloud.error)) : ""}；本地内网监控与 WOL 正常运行。</div>`
+          : "";
+
+        const bannerHtml = (state.globalError
           ? `<div class="banner is-danger">${esc(state.globalError)}</div>`
-          : (state.warnings.length > 0 ? `<div class="banner">${esc(state.warnings[0])}</div>` : "");
+          : (state.warnings.length > 0 ? `<div class="banner">${esc(state.warnings[0])}</div>` : "")) + cloudAlertHtml;
+
+        const diagAnomalies = (state.tailnet && state.tailnet.diagnostics && Array.isArray(state.tailnet.diagnostics.anomalies))
+          ? state.tailnet.diagnostics.anomalies
+          : [];
 
         const cards = devices.length > 0 ? devices.map((d) => {
           const vs = getDeviceVisualStatus(d);
@@ -3001,7 +3131,7 @@
 
           <section class="surface" aria-label="Tailnet 在线链路">
             <div class="surface-head">
-              <span class="section-title">Tailnet 在线<span class="section-count mono">${state.tailnet.available ? (tnOnlineNodes.length + " / " + tnNodes.length) : "不可用"}</span></span>
+              <span class="section-title">Tailnet 在线<span class="section-count mono">${state.tailnet.available ? (tnOnlineNodes.length + " / " + tnNodes.length) : "不可用"}</span>${diagAnomalies.length > 0 ? `<span class="badge badge-warn">交叉诊断 ${diagAnomalies.length}</span>` : ""}</span>
               <button type="button" class="btn btn-sm" data-nav="tailnet">全部节点</button>
             </div>
             ${tailnetStripContent}
@@ -3379,16 +3509,44 @@
         const allNodes = buildTailnetNodes();
         const onlineCount = allNodes.filter((n) => n.online).length;
         const offlineCount = allNodes.length - onlineCount;
+        const anomalies = (state.tailnet && state.tailnet.diagnostics && Array.isArray(state.tailnet.diagnostics.anomalies))
+          ? state.tailnet.diagnostics.anomalies
+          : [];
+        const anomalyByNode = new Map();
+        anomalies.forEach((a) => {
+          const k = String(a.device_id || "").toLowerCase();
+          if (!k) return;
+          const arr = anomalyByNode.get(k) || [];
+          arr.push(a);
+          anomalyByNode.set(k, arr);
+        });
         const filtered = allNodes.filter((n) => {
           if (state.tailnetFilter === "online") return n.online;
           if (state.tailnetFilter === "offline") return !n.online;
           return true;
         });
 
+        const diagSectionHtml = anomalies.length > 0
+          ? `<div class="diag-list" aria-label="局域网与 Tailnet 交叉诊断">
+              ${anomalies.map((a) => {
+                const meta = DIAG_LABELS[a.kind] || { label: a.kind || "诊断提示", cls: "badge-warn" };
+                return `
+                  <div class="diag-item">
+                    <div class="diag-left">
+                      <span class="badge ${meta.cls}">${esc(meta.label)}</span>
+                      <span class="mono" style="font-weight:600;">${esc(a.device_id || a.name || "—")}</span>
+                      <span class="diag-detail">${esc(a.detail || "")}</span>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>`
+          : "";
+
         const bodyHtml = !state.tailnet.available
           ? `<div class="empty-state"><div class="empty-title">Tailnet 状态不可用</div><div class="empty-sub">${esc(state.tailnet.error || "未能读取本机 tailscale status")}</div></div>`
           : (filtered.length > 0
-            ? `<div class="tn-list">
+            ? `${diagSectionHtml}<div class="tn-list">
                 <div class="tn-row is-head">
                   <div>节点</div>
                   <div>Tailnet IP</div>
@@ -3406,12 +3564,18 @@
                   const msColor = !n.online
                     ? "var(--text-muted)"
                     : (pingInfo && !pingInfo.reachable ? "var(--danger-text)" : "var(--text-primary)");
+                  const nodeAnoms = anomalyByNode.get(String(n.coreId || n.name || "").toLowerCase()) || [];
+                  const nodeDiagBadges = nodeAnoms.map((a) => {
+                    const meta = DIAG_LABELS[a.kind] || { label: a.kind, cls: "badge-warn" };
+                    return `<span class="badge ${meta.cls}" title="${esc(a.detail || "")}">${esc(meta.label)}</span>`;
+                  }).join("");
                   return `
                     <div class="tn-row ${n.coreId ? "is-clickable" : ""}" ${n.coreId ? `data-open-device="${esc(n.coreId)}"` : ""}>
-                      <div class="tn-left">
+                      <div class="tn-left" style="flex-wrap:wrap;">
                         <span class="dot ${n.online ? "dot-ok" : "dot-off"}" aria-hidden="true"></span>
                         <span class="tn-name mono" style="font-weight:600;">${esc(n.name)}</span>
                         ${n.coreId ? `<span class="badge badge-role">核心</span>` : ""}
+                        ${nodeDiagBadges}
                       </div>
                       <div class="tn-col-ip mono">${esc(n.ip || "—")}</div>
                       <div>${linkBadgeHtml(n)}</div>
@@ -3423,7 +3587,7 @@
                   `;
                 }).join("")}
               </div>`
-            : `<div class="empty-state"><div class="empty-title">当前筛选无节点</div></div>`);
+            : `${diagSectionHtml}<div class="empty-state"><div class="empty-title">当前筛选无节点</div></div>`);
 
         return `
           <div class="page-head">
@@ -3437,7 +3601,7 @@
 
           <section class="surface">
             <div class="surface-head">
-              <span class="section-title">组网节点<span class="section-count mono">${filtered.length}</span></span>
+              <span class="section-title">组网节点<span class="section-count mono">${filtered.length}</span>${anomalies.length > 0 ? `<span class="badge badge-warn">异常 ${anomalies.length}</span>` : (state.tailnet.available ? `<span class="badge badge-ok">交叉诊断正常</span>` : "")}</span>
               <span class="section-count mono">${state.tailnet.actual_version ? ("tailscale v" + esc(state.tailnet.actual_version)) : "100.64.0.0/10"}</span>
             </div>
             ${bodyHtml}
@@ -3604,7 +3768,15 @@
           }
         );
 
-        await Promise.allSettled([pUi, pDevices, pTelemetry, pTailnet]);
+        const pCloud = api("/api/v1/cloud/status").then(
+          (cloudData) => {
+            state.cloud = Object.assign({}, state.cloud, cloudData);
+            onPartialSuccess();
+          },
+          () => {}
+        );
+
+        await Promise.allSettled([pUi, pDevices, pTelemetry, pTailnet, pCloud]);
 
         state.loading = false;
         syncWarnings();
@@ -3642,7 +3814,8 @@
         if (pollTick % 3 === 0) {
           const extras = await Promise.allSettled([
             api("/api/v1/devices"),
-            api("/api/v1/tailnet/status")
+            api("/api/v1/tailnet/status"),
+            api("/api/v1/cloud/status")
           ]);
           if (extras[0].status === "fulfilled") {
             state.devicesLoaded = true;
@@ -3653,6 +3826,9 @@
           if (extras[1].status === "fulfilled") {
             state.tailnetLoaded = true;
             state.tailnet = extras[1].value;
+          }
+          if (extras[2].status === "fulfilled") {
+            state.cloud = Object.assign({}, state.cloud, extras[2].value);
           }
         }
         if (state.view === "detail" && state.activeDeviceId) {

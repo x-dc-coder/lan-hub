@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import ipaddress
 import os
 from pathlib import Path
@@ -37,6 +37,20 @@ DEFAULT_METRICS_INTERVAL_SEC = 10
 DEFAULT_PROCESS_TOP_N = 15
 DEFAULT_TELEMETRY_TIMEOUT_SEC = 3.0
 DEFAULT_PING_TIMEOUT_SEC = 5.0
+
+# 云端 monitor-panel 双向联动默认全部关闭（未配置时保持纯内网离线零外网请求）
+DEFAULT_NODE_ID = "dc-pi"
+DEFAULT_CLOUD_PANEL_URL = ""
+DEFAULT_CLOUD_HEALTHZ_URL = ""
+DEFAULT_CLOUD_CHECK_INTERVAL_SEC = 60
+DEFAULT_CLOUD_FAIL_THRESHOLD = 3
+DEFAULT_CLOUD_ALERT_WEBHOOK_URL = ""
+DEFAULT_CLOUD_INGEST_URL = ""
+DEFAULT_CLOUD_INGEST_TOKEN = ""
+DEFAULT_CLOUD_SYNC_INTERVAL_SEC = 300
+DEFAULT_CLOUD_TIMEOUT_SEC = 5.0
+DEFAULT_GPU_TEMP_WARN_C = 85.0
+DEFAULT_DISK_WARN_PCT = 90.0
 
 
 class ConfigError(ValueError):
@@ -168,6 +182,35 @@ def validate_wol_repeat(repeat: int, name: str = "LAN_HUB_WOL_REPEAT") -> int:
     return repeat
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def validate_node_id(node_id: str, name: str = "LAN_HUB_NODE_ID") -> str:
+    """校验节点标识：非空、长度 <=80、不含控制字符或换行。"""
+    if _has_control_chars(node_id):
+        raise ConfigError(f"{name} 不能包含控制字符或换行")
+    cleaned = node_id.strip()
+    if not cleaned:
+        raise ConfigError(f"{name} 不能为空")
+    if len(cleaned) > 80:
+        raise ConfigError(f"{name} 长度不能超过 80，当前长度：{len(cleaned)}")
+    return cleaned
+
+
+def validate_optional_http_url(url: str, name: str) -> str:
+    """校验可选的 http/https URL（空字符串视为未启用，非空须为合法 http/https 且无控制字符）。"""
+    if _has_control_chars(url):
+        raise ConfigError(f"{name} 不能包含控制字符或换行")
+    cleaned = url.strip()
+    if not cleaned:
+        return ""
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ConfigError(f"{name} 必须是合法的 http/https URL")
+    return cleaned.rstrip("/")
+
+
 @dataclass(frozen=True, slots=True)
 class HubConfig:
     """lan-hub 运行配置（第一期纯内网 HTTP 免登录，零自研账号/口令）。"""
@@ -193,6 +236,23 @@ class HubConfig:
     process_top_n: int = DEFAULT_PROCESS_TOP_N
     telemetry_timeout_sec: float = DEFAULT_TELEMETRY_TIMEOUT_SEC
     ping_timeout_sec: float = DEFAULT_PING_TIMEOUT_SEC
+    node_id: str = DEFAULT_NODE_ID
+    cloud_panel_url: str = DEFAULT_CLOUD_PANEL_URL
+    cloud_healthz_url: str = DEFAULT_CLOUD_HEALTHZ_URL
+    cloud_check_interval_sec: int = DEFAULT_CLOUD_CHECK_INTERVAL_SEC
+    cloud_fail_threshold: int = DEFAULT_CLOUD_FAIL_THRESHOLD
+    cloud_alert_webhook_url: str = field(default=DEFAULT_CLOUD_ALERT_WEBHOOK_URL, repr=False)
+    cloud_ingest_url: str = DEFAULT_CLOUD_INGEST_URL
+    cloud_ingest_token: str = field(default=DEFAULT_CLOUD_INGEST_TOKEN, repr=False)
+    cloud_sync_interval_sec: int = DEFAULT_CLOUD_SYNC_INTERVAL_SEC
+    cloud_timeout_sec: float = DEFAULT_CLOUD_TIMEOUT_SEC
+    gpu_temp_warn_c: float = DEFAULT_GPU_TEMP_WARN_C
+    disk_warn_pct: float = DEFAULT_DISK_WARN_PCT
+
+    @property
+    def cloud_bridge_enabled(self) -> bool:
+        """是否启用云端探活或低频上报（仅配置外部跳转链接不算主动外发）。"""
+        return bool(self.cloud_healthz_url or self.cloud_ingest_url)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> HubConfig:
@@ -202,6 +262,14 @@ class HubConfig:
         key_raw = env.get("LAN_HUB_TLS_KEY", "").strip()
         auth_raw = env["LAN_HUB_AUTH_MODE"] if "LAN_HUB_AUTH_MODE" in env else DEFAULT_AUTH_MODE
         public_url_raw = env.get("LAN_HUB_UPSNAP_PUBLIC_URL", DEFAULT_UPSNAP_PUBLIC_URL).strip()
+        node_id_raw = env["LAN_HUB_NODE_ID"] if "LAN_HUB_NODE_ID" in env else DEFAULT_NODE_ID
+        cloud_panel_raw = env.get("LAN_HUB_CLOUD_PANEL_URL", DEFAULT_CLOUD_PANEL_URL).strip()
+        cloud_healthz_raw = env.get("LAN_HUB_CLOUD_HEALTHZ_URL", DEFAULT_CLOUD_HEALTHZ_URL).strip()
+        cloud_webhook_raw = env.get(
+            "LAN_HUB_CLOUD_ALERT_WEBHOOK_URL", DEFAULT_CLOUD_ALERT_WEBHOOK_URL
+        ).strip()
+        cloud_ingest_raw = env.get("LAN_HUB_CLOUD_INGEST_URL", DEFAULT_CLOUD_INGEST_URL).strip()
+        cloud_token_raw = env.get("LAN_HUB_CLOUD_INGEST_TOKEN", DEFAULT_CLOUD_INGEST_TOKEN)
         return cls(
             host=env.get("LAN_HUB_HOST", DEFAULT_BIND_HOST).strip() or DEFAULT_BIND_HOST,
             port=_parse_int(env.get("LAN_HUB_PORT", str(DEFAULT_BIND_PORT)), "LAN_HUB_PORT"),
@@ -260,10 +328,40 @@ class HubConfig:
                 env.get("LAN_HUB_PING_TIMEOUT_SEC", str(DEFAULT_PING_TIMEOUT_SEC)),
                 "LAN_HUB_PING_TIMEOUT_SEC",
             ),
+            node_id=node_id_raw,
+            cloud_panel_url=cloud_panel_raw.rstrip("/"),
+            cloud_healthz_url=cloud_healthz_raw,
+            cloud_check_interval_sec=_parse_int(
+                env.get("LAN_HUB_CLOUD_CHECK_INTERVAL_SEC", str(DEFAULT_CLOUD_CHECK_INTERVAL_SEC)),
+                "LAN_HUB_CLOUD_CHECK_INTERVAL_SEC",
+            ),
+            cloud_fail_threshold=_parse_int(
+                env.get("LAN_HUB_CLOUD_FAIL_THRESHOLD", str(DEFAULT_CLOUD_FAIL_THRESHOLD)),
+                "LAN_HUB_CLOUD_FAIL_THRESHOLD",
+            ),
+            cloud_alert_webhook_url=cloud_webhook_raw,
+            cloud_ingest_url=cloud_ingest_raw,
+            cloud_ingest_token=cloud_token_raw,
+            cloud_sync_interval_sec=_parse_int(
+                env.get("LAN_HUB_CLOUD_SYNC_INTERVAL_SEC", str(DEFAULT_CLOUD_SYNC_INTERVAL_SEC)),
+                "LAN_HUB_CLOUD_SYNC_INTERVAL_SEC",
+            ),
+            cloud_timeout_sec=_parse_float(
+                env.get("LAN_HUB_CLOUD_TIMEOUT_SEC", str(DEFAULT_CLOUD_TIMEOUT_SEC)),
+                "LAN_HUB_CLOUD_TIMEOUT_SEC",
+            ),
+            gpu_temp_warn_c=_parse_float(
+                env.get("LAN_HUB_GPU_TEMP_WARN_C", str(DEFAULT_GPU_TEMP_WARN_C)),
+                "LAN_HUB_GPU_TEMP_WARN_C",
+            ),
+            disk_warn_pct=_parse_float(
+                env.get("LAN_HUB_DISK_WARN_PCT", str(DEFAULT_DISK_WARN_PCT)),
+                "LAN_HUB_DISK_WARN_PCT",
+            ),
         )
 
     def validate(self) -> None:
-        """校验端口、鉴权模式、回环上游、TLS 与采样/探测超时边界。"""
+        """校验端口、鉴权模式、回环上游、TLS、采样/探测超时及云端桥接边界。"""
         validate_bind_port(self.port)
         validate_auth_mode(self.auth_mode)
         validate_loopback_url(self.upsnap_url)
@@ -294,3 +392,30 @@ class HubConfig:
             raise ConfigError(
                 "启用 TLS 时必须同时配置 LAN_HUB_TLS_CERT 与 LAN_HUB_TLS_KEY"
             )
+        validate_node_id(self.node_id)
+        validate_optional_http_url(self.cloud_panel_url, "LAN_HUB_CLOUD_PANEL_URL")
+        validate_optional_http_url(self.cloud_healthz_url, "LAN_HUB_CLOUD_HEALTHZ_URL")
+        validate_optional_http_url(self.cloud_alert_webhook_url, "LAN_HUB_CLOUD_ALERT_WEBHOOK_URL")
+        ingest_url = validate_optional_http_url(self.cloud_ingest_url, "LAN_HUB_CLOUD_INGEST_URL")
+        if _has_control_chars(self.cloud_ingest_token):
+            raise ConfigError("LAN_HUB_CLOUD_INGEST_TOKEN 不能包含控制字符或换行")
+        if ingest_url and not self.cloud_ingest_token.strip():
+            raise ConfigError("配置 LAN_HUB_CLOUD_INGEST_URL 时必须同时提供非空 LAN_HUB_CLOUD_INGEST_TOKEN")
+        if not (10 <= self.cloud_check_interval_sec <= 3600):
+            raise ConfigError(
+                f"LAN_HUB_CLOUD_CHECK_INTERVAL_SEC 必须在 10..3600 之间，当前值：{self.cloud_check_interval_sec}"
+            )
+        if not (1 <= self.cloud_fail_threshold <= 20):
+            raise ConfigError(
+                f"LAN_HUB_CLOUD_FAIL_THRESHOLD 必须在 1..20 之间，当前值：{self.cloud_fail_threshold}"
+            )
+        if not (30 <= self.cloud_sync_interval_sec <= 3600):
+            raise ConfigError(
+                f"LAN_HUB_CLOUD_SYNC_INTERVAL_SEC 必须在 30..3600 之间，当前值：{self.cloud_sync_interval_sec}"
+            )
+        if not (0.0 < self.cloud_timeout_sec <= 30.0):
+            raise ConfigError("LAN_HUB_CLOUD_TIMEOUT_SEC 必须在 (0, 30] 秒之间")
+        if not (0.0 < self.gpu_temp_warn_c <= 150.0):
+            raise ConfigError("LAN_HUB_GPU_TEMP_WARN_C 必须在 (0, 150] 之间")
+        if not (0.0 < self.disk_warn_pct <= 100.0):
+            raise ConfigError("LAN_HUB_DISK_WARN_PCT 必须在 (0, 100] 之间")

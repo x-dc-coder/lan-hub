@@ -1,5 +1,5 @@
 [Unit]
-Description=lan-hub Tailscale/LAN Local Monitor & WOL Panel (dc-pi)
+Description=lan-hub Tailscale/LAN Local Monitor & Control Panel (dc-pi)
 After=network-online.target tailscaled.service dnsmasq.service
 Wants=network-online.target
 
@@ -8,13 +8,15 @@ Type=simple
 User=lanhub
 Group=lanhub
 WorkingDirectory=/opt/lan-hub
-# 纯内网 HTTP 免登录极简配置（默认 127.0.0.1:8443，可按需改为 dc-pi Tailnet/LAN IP）
+# 纯内网 HTTP 免登录配置（默认 127.0.0.1:8443；绑定非回环 LAN/Tailnet IP 前
+# 必须由 pi-router nftables 严格阻断校园网双 WAN eth0/wlan0 对 :8443 与 :8090 的入站）
+# 若在 /etc/lan-hub/env 中配置了云端 ingest token 或 webhook URL，须确保文件权限为 0640 root:lanhub
 EnvironmentFile=-/etc/lan-hub/env
 ExecStart=/opt/lan-hub/.venv/bin/lan-hub serve
 Restart=on-failure
 RestartSec=3
 
-# 安全加固与 SD 卡零写放大约束
+# 安全加固与 SD 卡零写放大约束（无任何运行期磁盘写入路径）
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
