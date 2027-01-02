@@ -8,11 +8,13 @@ Type=simple
 User=lanhub
 Group=lanhub
 WorkingDirectory=/opt/lan-hub
-# 纯内网 HTTP 免登录配置（默认 127.0.0.1:8443；绑定非回环 LAN/Tailnet IP 前
-# 必须由 pi-router nftables 严格阻断校园网双 WAN eth0/wlan0 对 :8443 与 :8090 的入站）
+# 纯内网 HTTP 免登录配置（LAN_HUB_HOST=0.0.0.0 同时开放 LAN eth1 与 Tailnet tailscale0；
+# pi-router nftables 必须前置阻断校园网双 WAN eth0/wlan0 入站 :8443 与 :8090）
 # 若在 /etc/lan-hub/env 中配置了云端 ingest token 或 webhook URL，须确保文件权限为 0640 root:lanhub
 EnvironmentFile=-/etc/lan-hub/env
-ExecStart=/opt/lan-hub/.venv/bin/lan-hub serve
+Environment=PYTHONPATH=/opt/lan-hub/src
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m lan_hub serve
 Restart=on-failure
 RestartSec=3
 

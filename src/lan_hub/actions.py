@@ -17,7 +17,9 @@ from lan_hub.config import (
     DEFAULT_UPSNAP_WAKE_PATH_TEMPLATE,
     DEFAULT_WOL_BROADCAST_IP,
     DEFAULT_WOL_REPEAT,
+    ConfigError,
     validate_loopback_url,
+    validate_ssh_known_hosts,
     validate_wake_path_template,
 )
 from lan_hub.devices import DeviceRecord, normalize_mac_optional, normalize_shutdown_mode
@@ -140,6 +142,7 @@ def shutdown_device(
     timeout_sec: float = 3.0,
     transport: HttpTransport | None = None,
     ssh_runner: SshRunner | None = None,
+    ssh_known_hosts: str | None = None,
 ) -> dict[str, Any]:
     """受控远程关机：仅允许已声明 shutdown 能力且模式受控的设备，禁止 shell 拼接。"""
     if "shutdown" not in device.capabilities:
@@ -150,6 +153,10 @@ def shutdown_device(
         raise ActionError(f"设备 {device.device_id} 未配置受控 shutdown_mode，拒绝关机")
 
     if mode in _SHUTDOWN_COMMANDS:
+        try:
+            known_hosts = validate_ssh_known_hosts(ssh_known_hosts)
+        except ConfigError as exc:
+            raise ActionError(str(exc)) from exc
         if not device.ssh_target:
             raise ActionError(f"设备 {device.device_id} 缺少 ssh_target，无法执行 SSH 关机")
         try:
@@ -172,6 +179,15 @@ def shutdown_device(
             if not ident or ident.startswith("-") or any(c in ident for c in ("\x00", "\r", "\n")):
                 raise ActionError(f"ssh_identity 非法：{device.ssh_identity!r}")
             cmd.extend(["-i", ident, "-o", "IdentitiesOnly=yes"])
+        if known_hosts is not None:
+            cmd.extend(
+                [
+                    "-o",
+                    f"GlobalKnownHostsFile={known_hosts}",
+                    "-o",
+                    "UserKnownHostsFile=/dev/null",
+                ]
+            )
         cmd.extend([target, remote_cmd])
         runner = _default_ssh_runner if ssh_runner is None else ssh_runner
         try:
@@ -243,12 +259,17 @@ class UpSnapClient:
         timeout_sec: float = 3.0,
         transport: HttpTransport | None = None,
         wol_sender: WolSender | None = None,
+        ssh_known_hosts: str | None = None,
     ) -> None:
         self._base_url = validate_loopback_url(base_url, "LAN_HUB_UPSNAP_URL")
         self._wake_path_template = validate_wake_path_template(wake_path_template)
         self._timeout_sec = float(timeout_sec)
         self._transport = _default_http_transport if transport is None else transport
         self._wol_sender = send_wol_udp if wol_sender is None else wol_sender
+        try:
+            self._ssh_known_hosts = validate_ssh_known_hosts(ssh_known_hosts)
+        except ConfigError as exc:
+            raise ValueError(str(exc)) from exc
 
     @property
     def base_url(self) -> str:
@@ -309,4 +330,5 @@ class UpSnapClient:
             timeout_sec=self._timeout_sec,
             transport=self._transport,
             ssh_runner=ssh_runner,
+            ssh_known_hosts=self._ssh_known_hosts,
         )

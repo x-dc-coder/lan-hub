@@ -8,7 +8,8 @@
 #   telemetry_url:  仅 telemetry_mode=http_json 时使用（仅允许内网/Tailnet/回环，严禁 :18020/v1/*）
 #   ssh_target:     仅 telemetry_mode=ssh_readonly 或 ssh_* 关机时使用（如 user@100.64.0.10）
 #   ssh_os:         linux | windows（默认 linux，决定只读 SSH 采集探针脚本）
-#   ssh_identity:   可选，仅用于 ssh_readonly 的专用只读私钥路径（配合 IdentitiesOnly=yes 物理隔离关机密钥）
+#   ssh_identity:   可选，专用只读私钥路径，统一放在 /etc/lan-hub/keys/（配合 IdentitiesOnly=yes）
+# 服务配置 LAN_HUB_SSH_KNOWN_HOSTS=/etc/lan-hub/known_hosts 后，SSH 只读校验该文件且不写用户 known_hosts
 devices:
   - device_id: dc-pi
     name: Raspberry Pi (dc-pi)

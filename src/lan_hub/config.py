@@ -186,6 +186,20 @@ def _has_control_chars(value: str) -> bool:
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
 
 
+def validate_ssh_known_hosts(path: str | Path | None) -> str | None:
+    """校验只读 known_hosts 路径，防止 SSH 选项注入与控制字符。"""
+    if path is None:
+        return None
+    cleaned = str(path).strip()
+    if not cleaned:
+        return None
+    if _has_control_chars(str(path)):
+        raise ConfigError("LAN_HUB_SSH_KNOWN_HOSTS 不能包含控制字符或换行")
+    if cleaned.startswith("-"):
+        raise ConfigError("LAN_HUB_SSH_KNOWN_HOSTS 不能以 '-' 开头")
+    return cleaned
+
+
 def validate_node_id(node_id: str, name: str = "LAN_HUB_NODE_ID") -> str:
     """校验节点标识：非空、长度 <=80、不含控制字符或换行。"""
     if _has_control_chars(node_id):
@@ -224,6 +238,7 @@ class HubConfig:
     inventory_path: Path = DEFAULT_INVENTORY_PATH
     devices_path: Path = DEFAULT_DEVICES_PATH
     dnsmasq_leases_path: Path = DEFAULT_DNSMASQ_LEASES_PATH
+    ssh_known_hosts: Path | None = None
     upsnap_url: str = DEFAULT_UPSNAP_URL
     upsnap_public_url: str = DEFAULT_UPSNAP_PUBLIC_URL
     upsnap_wake_path_template: str = DEFAULT_UPSNAP_WAKE_PATH_TEMPLATE
@@ -285,6 +300,11 @@ class HubConfig:
             ),
             dnsmasq_leases_path=Path(
                 env.get("LAN_HUB_DNSMASQ_LEASES_PATH", str(DEFAULT_DNSMASQ_LEASES_PATH)).strip()
+            ),
+            ssh_known_hosts=(
+                Path(known_hosts)
+                if (known_hosts := validate_ssh_known_hosts(env.get("LAN_HUB_SSH_KNOWN_HOSTS")))
+                else None
             ),
             upsnap_url=env.get("LAN_HUB_UPSNAP_URL", DEFAULT_UPSNAP_URL).strip(),
             upsnap_public_url=public_url_raw.rstrip("/"),
@@ -365,6 +385,7 @@ class HubConfig:
         validate_bind_port(self.port)
         validate_auth_mode(self.auth_mode)
         validate_loopback_url(self.upsnap_url)
+        validate_ssh_known_hosts(self.ssh_known_hosts)
         validate_internal_http_url(self.upsnap_public_url)
         validate_wake_path_template(self.upsnap_wake_path_template)
         validate_subnet_cidr(self.subnet_cidr)

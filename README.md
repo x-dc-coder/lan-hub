@@ -6,10 +6,16 @@
 
 ## 项目定位与硬性安全边界
 
-- **纯内网免登录直达**：面向 `dc-pi` 的局域网/Tailscale 内网，默认绑定 `127.0.0.1:8443` HTTP 直连（`LAN_HUB_AUTH_MODE=none`），不自建口令或 Cookie 登录体系；未来需要公网入口或多人协作时直接对接既有 Casdoor（OIDC/SSO）。
+- **纯内网免登录直达**：面向 `dc-pi` 的局域网/Tailscale 内网，部署模板配置 `LAN_HUB_HOST=0.0.0.0` 开放 `:8443`，同时覆盖 LAN `eth1` 与 Tailnet `tailscale0`（`LAN_HUB_AUTH_MODE=none`），不自建口令或 Cookie 登录体系；本地开发默认仍为安全回环 `127.0.0.1:8443`，未来需要公网入口或多人协作时直接对接既有 Casdoor（OIDC/SSO）。
 - **非回环上线前的硬性防火墙前提**：当前已包含受控远程关机端点（`POST /api/v1/devices/{id}/shutdown`）。将 `LAN_HUB_HOST` 绑定为非回环 LAN/Tailnet IP 上线前，**必须由 `pi-router` 的 `nftables` 严格阻断校园网双 WAN（`eth0`/`wlan0`）对 `:8443` 与 `:8090` 的入站访问，仅允许 LAN 与 Tailnet 接口访问**。
 - **纯标准库与 SD 卡零写放大**：运行期 `dependencies = []`；指标曲线、多主机遥测、云端探活与告警防抖状态均纯内存维护，不使用 SQLite，禁用逐请求 HTTP access log。
 - **默认纯内网离线，按需对接云端 `monitor-panel`**：所有 `LAN_HUB_CLOUD_*` 配置默认留空关闭（零外网请求）；按需配置后启用外部黑盒看门狗（每 60s 探活云端 `/api/healthz` + 状态翻转防抖本地兜底 Webhook）与低频上云（每 300s 向 `/api/ingest` 推送 `lan_summary` 摘要及 GPU/磁盘越界统一事件 v1），断外网静默降级且不阻塞本地采样。
+
+### 部署与 SSH 只读边界
+
+- `lan-hub` 绑定 `0.0.0.0:8443`，`upsnap` 保持绑定 `0.0.0.0:8090`，二者均保证 LAN 与 Tailscale 内网设备可访问；后端调用 UpSnap 始终使用 `LAN_HUB_UPSNAP_URL=http://127.0.0.1:8090`，前端外链通过 `LAN_HUB_UPSNAP_PUBLIC_URL=http://100.64.0.7:8090` 等地址跳转。`pi-router` 的 `nftables` 必须前置阻断双 WAN `eth0`/`wlan0` 入站 `{8090,8443}`。
+- SSH 私钥统一放在 `/etc/lan-hub/keys/`，并通过设备 `ssh_identity` 引用。systemd 保留 `ProtectHome=true` 沙箱；设置 `LAN_HUB_SSH_KNOWN_HOSTS=/etc/lan-hub/known_hosts` 后，只读遥测与受控关机使用 `GlobalKnownHostsFile` 校验已信任主机指纹，并将 `UserKnownHostsFile` 指向 `/dev/null`，不会写入 `~/.ssh/known_hosts`。
+- `deploy/lan-hub.service` 直接使用系统 Python 启动：`PYTHONPATH=/opt/lan-hub/src`、`PYTHONUNBUFFERED=1`、`ExecStart=/usr/bin/python3 -m lan_hub serve`，无需维护运行期 `.venv`。
 
 ## 核心能力范围
 

@@ -18,7 +18,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import ProxyHandler, Request, build_opener
 
-from lan_hub.config import DEFAULT_PROCESS_TOP_N, DEFAULT_TELEMETRY_TIMEOUT_SEC
+from lan_hub.config import (
+    DEFAULT_PROCESS_TOP_N,
+    DEFAULT_TELEMETRY_TIMEOUT_SEC,
+    ConfigError,
+    validate_ssh_known_hosts,
+)
 from lan_hub.devices import DeviceRecord, normalize_ssh_os
 from lan_hub.metrics import HostMetricsCollector, HostProcessCollector, RingBuffer
 
@@ -532,6 +537,7 @@ class TelemetryCollector:
         process_collector: ProcessListFn | None = None,
         http_transport: HttpGetTransport | None = None,
         ssh_runner: SshRunner | None = None,
+        ssh_known_hosts: str | None = None,
         process_top_n: int = DEFAULT_PROCESS_TOP_N,
         timeout_sec: float = DEFAULT_TELEMETRY_TIMEOUT_SEC,
         cache_ttl_sec: float = 5.0,
@@ -546,6 +552,10 @@ class TelemetryCollector:
         )
         self._http_transport = _default_http_get if http_transport is None else http_transport
         self._ssh_runner = _default_ssh_runner if ssh_runner is None else ssh_runner
+        try:
+            self._ssh_known_hosts = validate_ssh_known_hosts(ssh_known_hosts)
+        except ConfigError as exc:
+            raise ValueError(str(exc)) from exc
         self._process_top_n = max(1, int(process_top_n))
         self._timeout_sec = float(timeout_sec)
         self._cache_ttl_sec = max(0.0, float(cache_ttl_sec))
@@ -733,6 +743,15 @@ class TelemetryCollector:
             ]
             if identity is not None:
                 cmd.extend(["-i", identity, "-o", "IdentitiesOnly=yes"])
+            if self._ssh_known_hosts is not None:
+                cmd.extend(
+                    [
+                        "-o",
+                        f"GlobalKnownHostsFile={self._ssh_known_hosts}",
+                        "-o",
+                        "UserKnownHostsFile=/dev/null",
+                    ]
+                )
             ssh_os = normalize_ssh_os(device.ssh_os)
             probe_cmd = _SSH_WINDOWS_PROBE_CMD if ssh_os == "windows" else _SSH_READONLY_PROBE_CMD
             cmd.extend([target, probe_cmd])

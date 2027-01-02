@@ -9,7 +9,7 @@
 
 ### 要解决的工程问题
 
-1. **纯内网免登录直达与硬性防火墙隔离**：默认 HTTP 直连（`127.0.0.1:8443`），免登录直开（`LAN_HUB_AUTH_MODE=none`），不自建口令或 Cookie 登录体系；未来需要公网入口或多人协作时直接对接用户既有的 Casdoor（OIDC/SSO）。
+1. **纯内网免登录直达与硬性防火墙隔离**：部署模板绑定 `0.0.0.0:8443`，同时覆盖 LAN `eth1` 与 Tailnet `tailscale0`，`upsnap` 保持绑定 `0.0.0.0:8090`，二者均保证 Tailscale 内网与 LAN 设备可访问；`pi-router` `nftables` 前置阻断双 WAN `eth0`/`wlan0` 入站 `{8090,8443}`。免登录直开（`LAN_HUB_AUTH_MODE=none`），不自建口令或 Cookie 登录体系；未来需要公网入口或多人协作时直接对接用户既有的 Casdoor（OIDC/SSO）。
 2. **局域网 Inside-Out 观测与电源控制**：覆盖跨平台 Linux/Windows 主机 CPU、内存、磁盘、GPU（利用率、显存、温度、功耗）与 Top 进程采集，多帧原生 UDP WOL 唤醒，经显式能力门禁与二次确认的受控关机，以及局域网二层租约/遥测与 Tailnet 链路的交叉诊断。
 3. **本地 `lan-hub` 与云端 `monitor-panel` 五维互补**：在保持本地 100% 离线自治前提下，补齐云端监控面板缺失的外部黑盒探活、本地兜底 Webhook 告警以及内网集群摘要与边缘硬件越界事件上云。
 4. **保护 `dc-pi` SD 卡与 `gpu220` 显存边界**：Python `>=3.11` 纯标准库运行期零第三方依赖（`pyproject.toml` 中 `dependencies = []`），纯内存 Ring Buffer 与 TTL 缓存，零 SQLite，禁用逐请求 HTTP access log，零外部 CDN；只读遥测显式拦截 `gpu220` `:18020/v1/*`。
@@ -29,19 +29,19 @@
 当前 `LAN_HUB_AUTH_MODE=none` 阶段已实现 `POST /api/v1/devices/{id}/shutdown` 受控关机（要求设备 `capabilities` 显式含 `"shutdown"`、`shutdown_mode` 为受控枚举 `ssh_windows` / `ssh_linux` / `upsnap` 且请求体必须携带 `{"confirm": true}`）。在该模式下将服务绑定非回环地址上线前，必须满足以下前置条件：
 
 1. **宿主网络边界**：必须由 `pi-router` 的 `nftables` 严格阻断校园网双 WAN（`eth0` / `wlan0`）对 `:8443`（`lan-hub`）与 `:8090`（`UpSnap`）的入站访问，仅允许受信任的 LAN 与 Tailnet 接口入站。
-2. **凭据最小化与物理隔离**：对启用 `ssh_readonly` 遥测的设备，通过 `ssh_identity` 配置独立只读私钥（`IdentitiesOnly=yes`），与关机凭据物理隔离；配置文件 `/etc/lan-hub/env` 若包含云端 `LAN_HUB_CLOUD_INGEST_TOKEN` 或 `LAN_HUB_CLOUD_ALERT_WEBHOOK_URL`，权限须设为 `0640 root:lanhub`。
+2. **凭据最小化与物理隔离**：SSH 私钥统一放在 `/etc/lan-hub/keys/`，对启用 `ssh_readonly` 遥测的设备通过 `ssh_identity` 配置独立只读私钥（`IdentitiesOnly=yes`），与关机凭据物理隔离；设置可选 `LAN_HUB_SSH_KNOWN_HOSTS=/etc/lan-hub/known_hosts`，使 `ProtectHome=true` 沙箱下的只读遥测与受控关机使用 `GlobalKnownHostsFile` 校验已信任指纹，并将 `UserKnownHostsFile` 指向 `/dev/null`，不写入用户目录。配置文件 `/etc/lan-hub/env` 若包含云端 `LAN_HUB_CLOUD_INGEST_TOKEN` 或 `LAN_HUB_CLOUD_ALERT_WEBHOOK_URL`，权限须设为 `0640 root:lanhub`。
 3. **凭据零外泄约束**：`HubConfig` 对 `cloud_ingest_token` 与 `cloud_alert_webhook_url` 禁用 `repr` 输出；`GET /api/v1/cloud/status`、错误文案及日志中禁止出现 token 或 webhook URL 明文。
 
 ### 分阶段范围与工作树现状对照
 
 | 模块 | 当前工作树现状（2027-01-02 已实现并经单测覆盖） | 后续规划（阶段 2/3 与实机上线） |
 | --- | --- | --- |
-| 仓库与依赖 | `pyproject.toml` 声明 Python `>=3.11` 且运行期 `dependencies = []`（纯标准库，仅开发组含 `pytest`） | 实机部署至 `dc-pi:/opt/lan-hub` |
-| `src/lan_hub/config.py` | 默认 HTTP + `auth_mode=none`（非 `none` 启动拒启）；禁 `10000-19999` 扫描段；`UpSnap` 回环校验；新增 `LAN_HUB_NODE_ID` 及全部默认关闭的 `LAN_HUB_CLOUD_*` 与 `LAN_HUB_GPU_TEMP_WARN_C` / `LAN_HUB_DISK_WARN_PCT` 边界校验（配 `cloud_ingest_url` 必须同配 `cloud_ingest_token`） | 阶段 2 增加 `auth_mode="casdoor"` OIDC 配置校验 |
+| 仓库与依赖 | `pyproject.toml` 声明 Python `>=3.11` 且运行期 `dependencies = []`（纯标准库，仅开发组含 `pytest`）；systemd 通过 `PYTHONPATH=/opt/lan-hub/src` 与 `/usr/bin/python3 -m lan_hub serve` 直接启动，无需运行期 `.venv` | 实机部署至 `dc-pi:/opt/lan-hub` |
+| `src/lan_hub/config.py` | 默认 HTTP + `auth_mode=none`（非 `none` 启动拒启）；禁 `10000-19999` 扫描段；`UpSnap` 回环校验；可选 `ssh_known_hosts`（环境变量 `LAN_HUB_SSH_KNOWN_HOSTS`，拒绝 `-` 开头与控制字符）；新增 `LAN_HUB_NODE_ID` 及全部默认关闭的 `LAN_HUB_CLOUD_*` 与 `LAN_HUB_GPU_TEMP_WARN_C` / `LAN_HUB_DISK_WARN_PCT` 边界校验（配 `cloud_ingest_url` 必须同配 `cloud_ingest_token`） | 阶段 2 增加 `auth_mode="casdoor"` OIDC 配置校验 |
 | `src/lan_hub/devices.py` | 只读合并 `inventory.json`、`devices.yaml`、`dnsmasq.leases`（缺失降级 `unknown`），支持 `telemetry_mode`、`telemetry_url`、`ssh_target`、`ssh_os`、`ssh_identity`、`shutdown_mode`、`os_name`、`hardware`、`gpu_model` | 与 `Agent-Terraform` 对齐 `inventory.json` 投放路径 |
 | `src/lan_hub/metrics.py` | 线程安全纯内存 `RingBuffer`、`/proc` 增量 CPU%、`cpu_cores`、`temp_c`、`load`、内存、磁盘、Top 进程（含 `cpu_pct`/`mem_pct`）及 SSE 帧格式化 | 实机观察 `dc-pi` 采样负载与常驻内存 |
-| `src/lan_hub/telemetry.py` | 多主机纯内存 TTL 缓存与 singleflight/SWR 采集聚合器，支持 `local` / `http_json`（禁公网与 `:18020/v1/*`）/ `ssh_readonly`（Linux `/proc`+`nvidia-smi` 与 Windows PowerShell Base64 只读探针）/ `none`，含 GPU 显存功耗温度归一化与历史点缓存 | 按实际新增主机按需扩展只读字段 |
-| `src/lan_hub/actions.py` | 标准库原生多帧（1..5）102B UDP WOL、可选回环 `UpSnap` 适配，以及 `shutdown_device`（支持 `ssh_windows` / `ssh_linux` / `upsnap`，固定参数数组禁止 shell 拼接） | 阶段 2 接入 Casdoor 后评估更细粒度 RBAC 控制 |
+| `src/lan_hub/telemetry.py` | 多主机纯内存 TTL 缓存与 singleflight/SWR 采集聚合器，支持 `local` / `http_json`（禁公网与 `:18020/v1/*`）/ `ssh_readonly`（Linux `/proc`+`nvidia-smi` 与 Windows PowerShell Base64 只读探针，可选只读 `known_hosts`）/ `none`，含 GPU 显存功耗温度归一化与历史点缓存 | 按实际新增主机按需扩展只读字段 |
+| `src/lan_hub/actions.py` | 标准库原生多帧（1..5）102B UDP WOL、可选回环 `UpSnap` 适配，以及 `shutdown_device`（支持 `ssh_windows` / `ssh_linux` / `upsnap`，固定参数数组禁止 shell 拼接，SSH 关机支持只读 `known_hosts`） | 阶段 2 接入 Casdoor 后评估更细粒度 RBAC 控制 |
 | `src/lan_hub/tailnet.py` | `tailscale status --json` 双层白名单脱敏（零 key 泄露）、按需 `tailscale ping`、以及 Inside-Out 交叉诊断纯函数 `diagnose_lan_tailnet`（`lan_online_tailnet_offline` / `lan_derp_degraded` / `tailscale_version_drift`） | 阶段 2 按需增加 `netcheck` 只读诊断 |
 | `src/lan_hub/cloud_bridge.py` | 云端外部看门狗 `check_cloud_health()`（含状态翻转防抖 Webhook）与低频上云 `sync_to_cloud()`（`results` 通道 `lan_summary` + `events` 统一事件契约 v1）及 `tick()` 节流调度 | 与云端 `monitor-panel` 实机联调 `lan_summary` 展示卡片 |
 | `src/lan_hub/server.py` 与 `static/index.html` | 纯标准库 `ThreadingHTTPServer` + SSE，禁用逐请求 access log；新增 `/api/v1/ui-config`、`/api/v1/cloud/status`、`/api/v1/devices/{id}/shutdown` 及 `/api/v1/tailnet/status` 的 `diagnostics` 字段；独立 `lan-hub-cloud-bridge` 后台线程；浅/深双主题响应式离线控制台展示云端联动胶囊、失联横幅与 Tailnet 交叉诊断徽标 | 阶段 2 挂载 Casdoor OIDC 中间件与可选公网 TLS；阶段 3 评估多机 GPU 作业台 |
@@ -66,6 +66,7 @@
         │
         ▼
 [lan-hub（dc-pi，纯标准库 ThreadingHTTPServer，零 SQLite，禁用 access log）]
+  ├── UpSnap（0.0.0.0:8090）──► 后端经 127.0.0.1:8090 调用，前端外链使用 Tailnet 地址
   ├── HTTP / SSE 请求线程 ──► LanHubHandler（只读快照走内存缓存；wake/shutdown 记审计日志）
   ├── 本地采样线程（10s） ──► lan-hub-sampler
   │                             ├── HostMetricsCollector ──► RingBuffer（3600s 内存窗口）
@@ -105,6 +106,8 @@
 | `/api/v1/metrics/stream` | `GET` | SSE 实时指标流（支持 `?max_events=N`） |
 
 ### 2. 云端双向桥接配置契约（`src/lan_hub/config.py`）
+
+SSH 只读边界使用可选环境变量 `LAN_HUB_SSH_KNOWN_HOSTS`（默认空，即 `ssh_known_hosts=None`）：非空时去除首尾空白后不得以 `-` 开头且不得包含控制字符；SSH 参数数组固定追加 `-o GlobalKnownHostsFile=<path> -o UserKnownHostsFile=/dev/null`。私钥统一存放于 `/etc/lan-hub/keys/`。
 
 除既有基础监听、WOL、遥测与 Tailnet 参数外，云端联动配置默认全部关闭：
 
@@ -166,7 +169,7 @@
 
 ### 2. 实机部署后关键核验点
 
-1. 在校园网 WAN 侧（`eth0`/`wlan0`）访问 `dc-pi:8443` 与 `:8090` 必须被 `pi-router` `nftables` 丢弃，仅 LAN 与 Tailnet 接口可访问。
+1. 在 LAN `eth1` 与 Tailnet `tailscale0` 设备上访问 `dc-pi:8443` 与 `upsnap:8090` 必须成功；在校园网 WAN 侧（`eth0`/`wlan0`）访问两者必须被 `pi-router` `nftables` 丢弃。
 2. 未配置 `LAN_HUB_CLOUD_*` 时，顶栏显示“纯内网离线”，抓包确认零外网出站连接。
 3. 配置 `LAN_HUB_CLOUD_HEALTHZ_URL`、`LAN_HUB_CLOUD_INGEST_URL` 与 `LAN_HUB_CLOUD_INGEST_TOKEN` 后，顶栏显示云端延迟且可一键跳转，云端 `monitor-panel` 每 300s 收到 `dc-pi` 的 `lan_summary` 与心跳刷新。
 4. 人为阻断云端探活 3 次后，确认仅触发 1 次本地兜底 Webhook `firing`，恢复后仅触发 1 次 `ok`；检查 `/api/v1/cloud/status` 与 `journalctl -u lan-hub` 无 token 与 webhook URL 泄露。

@@ -75,6 +75,9 @@ class LanHubState:
             UpSnapClient(
                 config.upsnap_url,
                 wake_path_template=config.upsnap_wake_path_template,
+                ssh_known_hosts=(
+                    str(config.ssh_known_hosts) if config.ssh_known_hosts is not None else None
+                ),
             )
             if upsnap_client is None
             else upsnap_client
@@ -101,6 +104,9 @@ class LanHubState:
                 process_top_n=config.process_top_n,
                 timeout_sec=config.telemetry_timeout_sec,
                 cache_ttl_sec=telemetry_cache_ttl,
+                ssh_known_hosts=(
+                    str(config.ssh_known_hosts) if config.ssh_known_hosts is not None else None
+                ),
                 clock=clock,
             )
             if telemetry_collector is None
@@ -493,7 +499,15 @@ class LanHubHandler(BaseHTTPRequestHandler):
             if callable(shutdown_fn):
                 result = shutdown_fn(device)
             else:
-                result = shutdown_device(device, upsnap_base_url=state.config.upsnap_url)
+                result = shutdown_device(
+                    device,
+                    upsnap_base_url=state.config.upsnap_url,
+                    ssh_known_hosts=(
+                        str(state.config.ssh_known_hosts)
+                        if state.config.ssh_known_hosts is not None
+                        else None
+                    ),
+                )
         except ActionError as exc:
             state.audit(
                 "shutdown_failed",
