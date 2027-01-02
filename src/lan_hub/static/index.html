@@ -392,6 +392,134 @@
       animation: spin 0.55s linear infinite;
     }
 
+    .notice-trigger {
+      position: relative;
+    }
+
+    .notice-badge {
+      position: absolute;
+      top: -5px;
+      right: -5px;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 4px;
+      border-radius: 9px;
+      background-color: var(--danger);
+      color: #FFFFFF;
+      border: 2px solid var(--bg-surface);
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 13px;
+      text-align: center;
+      pointer-events: none;
+    }
+
+    .notice-badge[hidden] {
+      display: none;
+    }
+
+    .notice-panel {
+      position: fixed;
+      top: 60px;
+      right: 18px;
+      width: min(400px, calc(100vw - 24px));
+      max-height: calc(100vh - 76px);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      background-color: var(--bg-surface);
+      color: var(--text-primary);
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.2);
+      z-index: 80;
+    }
+
+    .notice-panel[hidden] {
+      display: none;
+    }
+
+    .notice-panel-head,
+    .notice-panel-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      flex-shrink: 0;
+    }
+
+    .notice-panel-head {
+      border-bottom: 1px solid var(--border);
+    }
+
+    .notice-panel-foot {
+      border-top: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .notice-panel-title {
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .notice-list {
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 4px 12px;
+    }
+
+    .notice-item {
+      padding: 11px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .notice-item:last-child {
+      border-bottom: none;
+    }
+
+    .notice-item-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .notice-item-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .notice-item-detail {
+      margin: 6px 0 4px;
+      color: var(--text-secondary);
+      font-size: 12px;
+      overflow-wrap: anywhere;
+      white-space: pre-line;
+    }
+
+    .notice-item-time {
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    .notice-action {
+      color: var(--accent-text);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .notice-empty {
+      padding: 26px 8px;
+      color: var(--text-muted);
+      font-size: 12px;
+      text-align: center;
+    }
+
     @keyframes spin {
       from { transform: rotate(0deg); }
       to { transform: rotate(360deg); }
@@ -579,6 +707,16 @@
       padding-top: 14px;
     }
 
+    .rail-tool {
+      justify-content: space-between;
+    }
+
+    .rail-tool-status {
+      width: 7px;
+      height: 7px;
+      flex-shrink: 0;
+    }
+
     .rail-dev-short {
       display: none;
       font-size: 12px;
@@ -601,6 +739,13 @@
       .app-shell.is-rail-collapsed .rail-item {
         justify-content: center;
         padding: 0;
+      }
+      .app-shell.is-rail-collapsed .rail-tool-status {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 6px;
+        height: 6px;
       }
       .app-shell.is-rail-collapsed .rail-left {
         gap: 0;
@@ -1707,6 +1852,8 @@
         z-index: 50;
       }
       .bottom-item {
+        position: relative;
+        min-width: 0;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -1715,6 +1862,18 @@
         font-size: 12px;
         font-weight: 500;
         color: var(--text-secondary);
+        white-space: nowrap;
+      }
+      .bottom-tool-icon {
+        position: relative;
+        display: inline-flex;
+      }
+      .bottom-tool-status {
+        position: absolute;
+        top: -2px;
+        right: -5px;
+        width: 6px;
+        height: 6px;
       }
       .bottom-item.is-active {
         color: var(--accent-text);
@@ -1767,6 +1926,16 @@
       }
       .mobile-theme-btn {
         display: inline-flex;
+      }
+      .topbar-right {
+        gap: 7px;
+      }
+      .notice-panel {
+        top: 60px;
+        right: 12px;
+        left: 12px;
+        width: auto;
+        max-height: calc(100vh - 76px);
       }
       .main-outer {
         padding: 16px 14px calc(76px + env(safe-area-inset-bottom, 0px));
@@ -1842,6 +2011,29 @@
         align-items: center;
       }
     }
+
+    @media (max-width: 420px) {
+      .topbar {
+        gap: 8px;
+      }
+      .topbar-left,
+      .topbar-right {
+        gap: 5px;
+      }
+      .brand {
+        gap: 6px;
+      }
+      .brand-title {
+        font-size: 13px;
+      }
+      .topbar .icon-btn {
+        width: 28px;
+        height: 28px;
+      }
+      #topStatusChip {
+        padding: 0 6px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -1875,17 +2067,34 @@
       </div>
 
       <div class="topbar-right">
-        <span id="cloudChipHost">
-          <span class="status-chip mono cloud-chip is-offline" id="cloudStatusChip" title="云端联动状态">
-            <span class="dot dot-off" aria-hidden="true"></span>
-            <span>纯内网离线</span>
-          </span>
-        </span>
-
         <div class="status-chip mono" id="topStatusChip" title="在线核心设备">
           <span class="dot dot-off" id="topStatusDot" aria-hidden="true"></span>
           <span id="topStatusText">—/—</span>
         </div>
+        <span id="cloudStatusChip" hidden aria-hidden="true"></span>
+
+        <button type="button" class="icon-btn notice-trigger" id="noticeBtn" aria-label="系统通知" aria-controls="noticePanel" aria-expanded="false" title="系统通知">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+            <path d="M10 21h4" />
+          </svg>
+          <span class="notice-badge mono" id="noticeBadge" hidden>0</span>
+        </button>
+
+        <section class="notice-panel" id="noticePanel" role="dialog" aria-label="系统通知" hidden>
+          <div class="notice-panel-head">
+            <span class="notice-panel-title">系统通知</span>
+            <button type="button" class="icon-btn" data-notice-close="1" aria-label="关闭通知">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+          <div class="notice-list" id="noticeList"></div>
+          <div class="notice-panel-foot">
+            <button type="button" class="notice-action" data-notice-view-muted="1" id="noticeViewMutedBtn">查看已静音</button>
+            <button type="button" class="notice-action" data-notice-mute-all="1" id="noticeMuteAllBtn">全部静音</button>
+            <button type="button" class="notice-action" data-notice-restore-all="1" id="noticeRestoreAllBtn" hidden>全部恢复</button>
+          </div>
+        </section>
 
         <span class="topbar-time mono" id="topTime">--:--</span>
 
@@ -2077,6 +2286,8 @@
           summary: null
         },
         warnings: [],
+        noticeOpen: false,
+        noticeShowMuted: false,
         wolBusy: {},
         wolSent: {},
         shutdownBusy: {},
@@ -2096,6 +2307,8 @@
         devices: [],
         telemetry: []
       };
+      const noticeFirstSeen = new Map();
+      let mutedNotices = loadMutedNotices();
 
       /* ====================================================================
          Utilities
@@ -2555,45 +2768,180 @@
       /* ====================================================================
          Topbar & Navigation Renderers
          ==================================================================== */
+      function stableNoticeId(text) {
+        let hash = 2166136261;
+        const value = String(text);
+        for (let i = 0; i < value.length; i += 1) {
+          hash ^= value.charCodeAt(i);
+          hash = Math.imul(hash, 16777619);
+        }
+        return "warning-" + (hash >>> 0).toString(36);
+      }
+
+      function loadMutedNotices() {
+        try {
+          const stored = JSON.parse(window.localStorage.getItem("lan_hub_muted_notices") || "{}");
+          if (!stored || typeof stored !== "object" || Array.isArray(stored)) return {};
+          return Object.fromEntries(Object.entries(stored).filter((entry) => typeof entry[1] === "string"));
+        } catch (_e) {
+          return {};
+        }
+      }
+
+      function saveMutedNotices() {
+        try {
+          window.localStorage.setItem("lan_hub_muted_notices", JSON.stringify(mutedNotices));
+        } catch (_e) {}
+      }
+
+      function buildActiveNotices() {
+        const notices = [];
+        const cloud = state.cloud || {};
+        if (cloud.status === "unreachable" || cloud.status === "degraded") {
+          const error = cloud.error ? String(cloud.error) : "未提供具体错误";
+          const details = [
+            cloud.status === "unreachable" ? ("探活连续失败 " + Number(cloud.consecutive_failures || 0) + " 次") : "云端服务处于降级态",
+            "具体错误：" + error,
+            "本地内网监控与 WOL 正常运行"
+          ];
+          notices.push({
+            id: "cloud-probe",
+            level: cloud.status === "unreachable" ? "danger" : "warn",
+            title: cloud.status === "unreachable" ? "云端 monitor-panel 探活失联" : "云端 monitor-panel 已降级",
+            detail: details.join("\n"),
+            timestamp: cloud.last_checked_at || noticeFirstSeen.get("cloud-probe") || Date.now(),
+            signature: JSON.stringify([cloud.status, error])
+          });
+        }
+
+        Array.from(new Set(state.warnings || [])).forEach((warning) => {
+          const text = String(warning);
+          const id = stableNoticeId(text);
+          notices.push({
+            id: id,
+            level: "warn",
+            title: "系统提醒",
+            detail: text,
+            timestamp: noticeFirstSeen.get(id) || Date.now(),
+            signature: text
+          });
+        });
+
+        const active = new Map(notices.map((notice) => [notice.id, notice]));
+        let changed = false;
+        notices.forEach((notice) => {
+          if (!noticeFirstSeen.has(notice.id)) {
+            noticeFirstSeen.set(notice.id, Date.now());
+            notice.timestamp = notice.id === "cloud-probe" && cloud.last_checked_at
+              ? cloud.last_checked_at
+              : noticeFirstSeen.get(notice.id);
+          }
+          if (Object.prototype.hasOwnProperty.call(mutedNotices, notice.id) && mutedNotices[notice.id] !== notice.signature) {
+            delete mutedNotices[notice.id];
+            changed = true;
+          }
+        });
+        Object.keys(mutedNotices).forEach((id) => {
+          if (!active.has(id)) {
+            delete mutedNotices[id];
+            changed = true;
+          }
+        });
+        Array.from(noticeFirstSeen.keys()).forEach((id) => {
+          if (!active.has(id)) noticeFirstSeen.delete(id);
+        });
+        if (changed) saveMutedNotices();
+        return notices;
+      }
+
+      function fmtNoticeTime(value) {
+        let normalized = value;
+        if (typeof value === "number" && Number.isFinite(value) && value > 0 && value < 1e12) {
+          normalized = value * 1000;
+        }
+        const date = normalized instanceof Date ? normalized : new Date(normalized);
+        if (Number.isNaN(date.getTime())) return "时间未知";
+        const pad = (n) => String(n).padStart(2, "0");
+        return pad(date.getMonth() + 1) + "-" + pad(date.getDate()) + " " + pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds());
+      }
+
+      function isNoticeMuted(notice) {
+        return Object.prototype.hasOwnProperty.call(mutedNotices, notice.id)
+          && mutedNotices[notice.id] === notice.signature;
+      }
+
+      function renderNoticeItem(notice, muted) {
+        const dotCls = notice.level === "danger" ? "dot-err" : "dot-warn";
+        const action = muted
+          ? `<button type="button" class="notice-action" data-notice-restore="1" data-notice-id="${esc(notice.id)}">恢复</button>`
+          : `<button type="button" class="notice-action" data-notice-mute="1" data-notice-id="${esc(notice.id)}">静音</button>`;
+        return `
+          <article class="notice-item" data-notice-item="${esc(notice.id)}">
+            <div class="notice-item-head">
+              <span class="notice-item-title"><span class="dot ${dotCls}" aria-hidden="true"></span>${esc(notice.title)}</span>
+              ${action}
+            </div>
+            <p class="notice-item-detail">${esc(notice.detail)}</p>
+            <span class="notice-item-time mono">${esc(muted ? "已静音 · " : "")}${esc(fmtNoticeTime(notice.timestamp))}</span>
+          </article>
+        `;
+      }
+
+      function renderNotices(notices) {
+        const muted = notices.filter(isNoticeMuted);
+        const unmuted = notices.filter((notice) => !isNoticeMuted(notice));
+        const visible = state.noticeShowMuted ? muted : unmuted;
+        const list = document.getElementById("noticeList");
+        list.innerHTML = visible.length > 0
+          ? visible.map((notice) => renderNoticeItem(notice, state.noticeShowMuted)).join("")
+          : `<div class="notice-empty">${state.noticeShowMuted ? "暂无已静音通知" : "暂无未静音通知"}</div>`;
+        document.getElementById("noticeViewMutedBtn").textContent = state.noticeShowMuted ? "返回活跃通知" : "查看已静音 (" + muted.length + ")";
+        document.getElementById("noticeMuteAllBtn").hidden = state.noticeShowMuted || unmuted.length === 0;
+        document.getElementById("noticeRestoreAllBtn").hidden = !state.noticeShowMuted || muted.length === 0;
+        return unmuted.length;
+      }
+
+      function syncNoticePanel() {
+        const notices = buildActiveNotices();
+        const unmutedCount = renderNotices(notices);
+        const badge = document.getElementById("noticeBadge");
+        badge.textContent = String(unmutedCount);
+        badge.hidden = unmutedCount === 0;
+        document.getElementById("noticeBtn").setAttribute("aria-label", unmutedCount > 0 ? ("系统通知，" + unmutedCount + " 条未静音") : "系统通知");
+      }
+
+      function muteNotice(id) {
+        const notice = buildActiveNotices().find((item) => item.id === id);
+        if (!notice) return;
+        mutedNotices[id] = notice.signature;
+        saveMutedNotices();
+        syncNoticePanel();
+      }
+
+      function restoreNotice(id) {
+        if (id) delete mutedNotices[id];
+        else mutedNotices = {};
+        saveMutedNotices();
+        syncNoticePanel();
+      }
+
+      function setNoticePanelOpen(open) {
+        state.noticeOpen = Boolean(open);
+        document.getElementById("noticePanel").hidden = !state.noticeOpen;
+        document.getElementById("noticeBtn").setAttribute("aria-expanded", state.noticeOpen ? "true" : "false");
+        document.getElementById("noticeBtn").classList.toggle("is-active", state.noticeOpen);
+      }
+
+      function closeNoticePanel() {
+        setNoticePanelOpen(false);
+      }
       function syncTopbar() {
         const subnetEl = document.getElementById("brandSubnet");
         subnetEl.textContent = state.uiConfig.subnet_cidr || "—";
-
-        const cloudHost = document.getElementById("cloudChipHost");
-        if (cloudHost) {
-          const c = state.cloud || {};
-          const panelHref = safeHttpUrl(c.panel_url || state.uiConfig.cloud_panel_url || "");
-          const hasCloud = Boolean(c.enabled || state.uiConfig.cloud_bridge_enabled || panelHref);
-          if (!hasCloud) {
-            cloudHost.innerHTML = `<span class="status-chip mono cloud-chip is-offline" id="cloudStatusChip" title="未配置云端联动，运行于纯内网离线模式"><span class="dot dot-off" aria-hidden="true"></span><span>纯内网离线</span></span>`;
-          } else {
-            const st = c.status || "unconfigured";
-            let dotCls = "dot-off";
-            let extraCls = "";
-            let text = "云端面板";
-            if (st === "ok") {
-              dotCls = "dot-ok";
-              text = typeof c.latency_ms === "number" ? ("云端 " + Math.round(c.latency_ms) + "ms") : "云端正常";
-            } else if (st === "degraded") {
-              dotCls = "dot-warn";
-              extraCls = "is-warn";
-              text = "云端降级";
-            } else if (st === "unreachable") {
-              dotCls = "dot-err";
-              extraCls = "is-danger";
-              text = "云端失联";
-            }
-            const titleText = c.error
-              ? ("云端状态：" + c.error)
-              : (c.cloud_mode ? ("云端模式：" + c.cloud_mode + (c.cloud_version ? (" v" + c.cloud_version) : "")) : "打开云端 monitor-panel");
-            const inner = `<span class="dot ${dotCls}" aria-hidden="true"></span><span>${esc(text)}</span>${panelHref ? ICONS.external : ""}`;
-            if (panelHref) {
-              cloudHost.innerHTML = `<a class="status-chip mono cloud-chip is-link ${extraCls}" id="cloudStatusChip" href="${esc(panelHref)}" target="_blank" rel="noopener noreferrer" title="${esc(titleText)}">${inner}</a>`;
-            } else {
-              cloudHost.innerHTML = `<span class="status-chip mono cloud-chip ${extraCls}" id="cloudStatusChip" title="${esc(titleText)}">${inner}</span>`;
-            }
-          }
-        }
+        const cloudStatusEl = document.getElementById("cloudStatusChip");
+        cloudStatusEl.dataset.status = state.cloud.status || "unconfigured";
+        cloudStatusEl.textContent = state.cloud.status || "unconfigured";
+        cloudStatusEl.title = state.cloud.error ? String(state.cloud.error) : "云端联动状态";
 
         const devices = getMergedDevices();
         const onlineCount = devices.filter((d) => getDeviceVisualStatus(d) === "online").length;
@@ -2614,6 +2962,57 @@
         }
       }
 
+      function buildToolLinks() {
+        const upsnapHref = safeHttpUrl(state.uiConfig.upsnap_public_url);
+        const cloud = state.cloud || {};
+        const panelHref = safeHttpUrl(cloud.panel_url) || safeHttpUrl(state.uiConfig.cloud_panel_url);
+        const hasCloud = Boolean(cloud.enabled || state.uiConfig.cloud_bridge_enabled || panelHref);
+        const status = hasCloud ? (cloud.status || "unconfigured") : "unconfigured";
+        const statusMap = {
+          ok: { dot: "dot-ok", label: "云端正常" },
+          degraded: { dot: "dot-warn", label: "云端降级" },
+          unreachable: { dot: "dot-err", label: "云端失联" },
+          unconfigured: { dot: "dot-off", label: "云端未配置" }
+        };
+        const cloudStatus = statusMap[status] || statusMap.unconfigured;
+        const cloudTitle = cloudStatus.label + (cloud.error ? ("：" + cloud.error) : "") + (panelHref ? (" · " + panelHref) : " · 未配置面板地址");
+        const tools = [{
+          id: "upsnap",
+          label: "UpSnap",
+          href: upsnapHref,
+          linkAttr: upsnapHref ? `href="${esc(upsnapHref)}" target="_blank" rel="noopener noreferrer"` : 'aria-disabled="true"',
+          title: upsnapHref ? ("UpSnap · " + upsnapHref) : "UpSnap 地址未加载",
+          meta: extractPortLabel(upsnapHref),
+          status: "",
+          statusLabel: ""
+        }];
+        if (hasCloud) {
+          tools.push({
+            id: "monitor-panel",
+            label: "云端面板",
+            href: panelHref,
+            linkAttr: panelHref ? `href="${esc(panelHref)}" target="_blank" rel="noopener noreferrer"` : 'aria-disabled="true"',
+            title: cloudTitle,
+            meta: "",
+            status: cloudStatus.dot,
+            statusLabel: cloudStatus.label
+          });
+        }
+        return tools;
+      }
+
+      function renderToolLink(tool, variant) {
+        const disabled = tool.href ? "" : " is-disabled";
+        const status = tool.status
+          ? `<span class="dot ${tool.status} ${variant === "rail" ? "rail-tool-status" : "bottom-tool-status"}" aria-hidden="true"></span>`
+          : "";
+        const content = variant === "rail"
+          ? `<span class="rail-left">${ICONS.external}<span class="rail-text">${esc(tool.label)}</span></span>${tool.meta ? `<span class="rail-badge mono">${esc(tool.meta)}</span>` : ""}${status}`
+          : `<span class="bottom-tool-icon">${ICONS.external}${status}</span><span>${esc(tool.label)}</span>`;
+        const attrs = `class="${variant === "rail" ? "rail-item rail-tool" : "bottom-item"}${disabled}" data-tool="${esc(tool.id)}" title="${esc(tool.title)}" ${tool.linkAttr}`;
+        return tool.href ? `<a ${attrs}>${content}</a>` : `<span ${attrs}>${content}</span>`;
+      }
+
       function renderNav() {
         const devices = getMergedDevices();
         const tnNodes = buildTailnetNodes();
@@ -2621,11 +3020,7 @@
         const tnTotal = tnNodes.length;
         const tnBadge = tnTotal > 0 ? (tnOnline + "/" + tnTotal) : "—";
 
-        const upsnapHref = safeHttpUrl(state.uiConfig.upsnap_public_url);
-        const upsnapPort = extractPortLabel(upsnapHref);
-        const upsnapAttr = upsnapHref
-          ? `href="${esc(upsnapHref)}" target="_blank" rel="noopener noreferrer"`
-          : `href="javascript:void(0)" aria-disabled="true"`;
+        const toolLinks = buildToolLinks();
 
         const isOverviewExact = state.view === "overview";
         const isTailnet = state.view === "tailnet";
@@ -2673,10 +3068,9 @@
 
           <div class="rail-divider">
             <div class="rail-label">工具</div>
-            <a class="rail-item ${upsnapHref ? "" : "is-disabled"}" ${upsnapAttr} title="${upsnapHref ? ("UpSnap (" + esc(upsnapHref) + ")") : "UpSnap 地址未加载"}">
-              <span class="rail-left">${ICONS.external}<span class="rail-text">UpSnap</span></span>
-              ${upsnapPort ? `<span class="rail-badge mono">${esc(upsnapPort)}</span>` : ""}
-            </a>
+            <nav class="rail-nav" aria-label="工具">
+              ${toolLinks.map((tool) => renderToolLink(tool, "rail")).join("")}
+            </nav>
           </div>
         `;
 
@@ -2689,11 +3083,9 @@
             ${ICONS.tailnet}
             <span>Tailnet</span>
           </button>
-          <a class="bottom-item ${upsnapHref ? "" : "is-disabled"}" ${upsnapAttr}>
-            ${ICONS.external}
-            <span>UpSnap</span>
-          </a>
+          ${toolLinks.map((tool) => renderToolLink(tool, "bottom")).join("")}
         `;
+        document.getElementById("bottomNav").style.gridTemplateColumns = "repeat(" + (toolLinks.length + 2) + ", minmax(0, 1fr))";
       }
 
       /* ====================================================================
@@ -2979,13 +3371,9 @@
         const tnNodes = buildTailnetNodes();
         const tnOnlineNodes = tnNodes.filter((n) => n.online);
 
-        const cloudAlertHtml = (state.cloud && (state.cloud.status === "unreachable" || state.cloud.status === "degraded"))
-          ? `<div class="banner ${state.cloud.status === "unreachable" ? "is-danger" : ""}">云端 monitor-panel ${state.cloud.status === "unreachable" ? ("探活失联（连续失败 " + Number(state.cloud.consecutive_failures || 0) + " 次）") : "处于降级态"}${state.cloud.error ? ("：" + esc(state.cloud.error)) : ""}；本地内网监控与 WOL 正常运行。</div>`
-          : "";
-
-        const bannerHtml = (state.globalError
+        const bannerHtml = state.globalError
           ? `<div class="banner is-danger">${esc(state.globalError)}</div>`
-          : (state.warnings.length > 0 ? `<div class="banner">${esc(state.warnings[0])}</div>` : "")) + cloudAlertHtml;
+          : "";
 
         const diagAnomalies = (state.tailnet && state.tailnet.diagnostics && Array.isArray(state.tailnet.diagnostics.anomalies))
           ? state.tailnet.diagnostics.anomalies
@@ -3222,6 +3610,39 @@
         `;
       }
 
+      function procCpuRank(p) {
+        return p.cpu !== null && p.cpu !== undefined ? p.cpu : -1;
+      }
+
+      function sortProcessesForView(procs, sortKey) {
+        return procs.slice().sort((a, b) => {
+          const aCpu = procCpuRank(a);
+          const bCpu = procCpuRank(b);
+          if (sortKey === "cpu") {
+            if (bCpu !== aCpu) return bCpu - aCpu;
+            if (b.rssMb !== a.rssMb) return b.rssMb - a.rssMb;
+            return (a.pid || 0) - (b.pid || 0);
+          }
+          if (b.rssMb !== a.rssMb) return b.rssMb - a.rssMb;
+          if (bCpu !== aCpu) return bCpu - aCpu;
+          return (a.pid || 0) - (b.pid || 0);
+        });
+      }
+
+      function procBarWidth(val, sortKey, maxVal) {
+        if (sortKey === "cpu") {
+          return val <= 0 ? 0 : Math.max(1, Math.min(100, Math.round(val)));
+        }
+        return val <= 0 ? 0 : Math.max(1, Math.min(100, Math.round((val / maxVal) * 100)));
+      }
+
+      function procPeakFlag(rawMaxVal, sortKey, val, idx) {
+        if (sortKey === "cpu") {
+          return rawMaxVal >= 5 && val >= 5 && idx === 0;
+        }
+        return rawMaxVal > 0 && idx === 0;
+      }
+
       function renderProcessesSection(d) {
         const procsRaw = Array.isArray(d.processes) ? d.processes : [];
         const badge = collectorBadge(d);
@@ -3272,29 +3693,22 @@
           };
         });
 
-        const anyCpu = procs.some((p) => p.cpu !== null);
+        const anyCpu = procs.some((p) => p.cpu !== null && p.cpu > 0);
         const sortKey = state.procSortTouched ? state.procSort : (anyCpu ? "cpu" : "mem");
 
-        const sorted = procs.slice().sort((a, b) => {
-          if (sortKey === "cpu") {
-            const diff = (b.cpu !== null ? b.cpu : -1) - (a.cpu !== null ? a.cpu : -1);
-            if (diff !== 0) return diff;
-          }
-          return b.rssMb - a.rssMb;
-        });
+        const sorted = sortProcessesForView(procs, sortKey);
 
         const rawMaxVal = Math.max(
           0,
           ...sorted.map((p) => sortKey === "cpu" ? (p.cpu !== null ? p.cpu : 0) : p.rssMb)
         );
-        const hasPeak = rawMaxVal > 0;
-        const maxVal = hasPeak ? rawMaxVal : 1;
+        const maxVal = rawMaxVal > 0 ? rawMaxVal : 1;
         const top3 = sorted.slice(0, 3);
 
         const spotlightHtml = top3.map((p, idx) => {
           const val = sortKey === "cpu" ? (p.cpu !== null ? p.cpu : 0) : p.rssMb;
-          const isTop1 = hasPeak && idx === 0;
-          const pctWidth = val <= 0 ? 0 : Math.max(1, Math.min(100, Math.round((val / maxVal) * 100)));
+          const isTop1 = procPeakFlag(rawMaxVal, sortKey, val, idx);
+          const pctWidth = procBarWidth(val, sortKey, maxVal);
           const primaryText = sortKey === "cpu"
             ? (p.cpu !== null ? (p.cpu.toFixed(1) + "%") : "—")
             : p.memText;
@@ -3321,8 +3735,8 @@
 
         const rowsHtml = sorted.map((p, idx) => {
           const val = sortKey === "cpu" ? (p.cpu !== null ? p.cpu : 0) : p.rssMb;
-          const isPeak = hasPeak && idx === 0;
-          const barW = val <= 0 ? 0 : Math.max(1, Math.min(100, Math.round((val / maxVal) * 100)));
+          const isPeak = procPeakFlag(rawMaxVal, sortKey, val, idx);
+          const barW = procBarWidth(val, sortKey, maxVal);
           const primaryVal = sortKey === "cpu"
             ? (p.cpu !== null ? (p.cpu.toFixed(1) + "%") : "—")
             : p.memText;
@@ -3629,6 +4043,7 @@
         syncTopbar();
         renderNav();
         renderMain();
+        syncNoticePanel();
       }
 
       function syncWarnings() {
@@ -3751,7 +4166,7 @@
             state.telemetryLoaded = true;
             warningsBySource.telemetry = ["遥测数据读取失败：" + err.message];
             syncWarnings();
-            renderMain();
+            renderAll();
           }
         );
 
@@ -3838,6 +4253,7 @@
         }
         syncTopbar();
         renderNav();
+        syncNoticePanel();
       }
 
       function startPolling() {
@@ -3971,6 +4387,52 @@
       document.addEventListener("click", (evt) => {
         const t = evt.target;
 
+        if (t.closest("#noticeBtn")) {
+          setNoticePanelOpen(!state.noticeOpen);
+          return;
+        }
+
+        if (t.closest("[data-notice-close]")) {
+          closeNoticePanel();
+          return;
+        }
+
+        if (t.closest("[data-notice-view-muted]")) {
+          state.noticeShowMuted = !state.noticeShowMuted;
+          syncNoticePanel();
+          return;
+        }
+
+        const muteBtn = t.closest("[data-notice-mute]");
+        if (muteBtn) {
+          muteNotice(muteBtn.getAttribute("data-notice-id"));
+          return;
+        }
+
+        const restoreBtn = t.closest("[data-notice-restore]");
+        if (restoreBtn) {
+          restoreNotice(restoreBtn.getAttribute("data-notice-id"));
+          return;
+        }
+
+        if (t.closest("[data-notice-mute-all]")) {
+          buildActiveNotices().filter((notice) => !isNoticeMuted(notice)).forEach((notice) => {
+            mutedNotices[notice.id] = notice.signature;
+          });
+          saveMutedNotices();
+          syncNoticePanel();
+          return;
+        }
+
+        if (t.closest("[data-notice-restore-all]")) {
+          restoreNotice();
+          return;
+        }
+
+        if (state.noticeOpen && !t.closest("#noticePanel")) {
+          closeNoticePanel();
+        }
+
         if (t.closest("[data-modal-close]") || t.id === "shutdownModal") {
           closeShutdownModal();
           return;
@@ -4078,7 +4540,6 @@
           const nextId = openDev.getAttribute("data-open-device");
           state.activeDeviceId = nextId;
           state.view = "detail";
-          state.procSortTouched = false;
           state.detailLoading = true;
           state.detailLoadingId = nextId;
           closeDrawer();
@@ -4090,6 +4551,7 @@
 
       document.addEventListener("keydown", (evt) => {
         if (evt.key === "Escape") {
+          closeNoticePanel();
           closeDrawer();
           closeShutdownModal();
         }
@@ -4099,7 +4561,6 @@
           if (nextId) {
             state.activeDeviceId = nextId;
             state.view = "detail";
-            state.procSortTouched = false;
             state.detailLoading = true;
             state.detailLoadingId = nextId;
             window.scrollTo({ top: 0, behavior: "instant" });

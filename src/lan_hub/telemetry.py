@@ -25,7 +25,12 @@ from lan_hub.config import (
     validate_ssh_known_hosts,
 )
 from lan_hub.devices import DeviceRecord, normalize_ssh_os
-from lan_hub.metrics import HostMetricsCollector, HostProcessCollector, RingBuffer
+from lan_hub.metrics import (
+    HostMetricsCollector,
+    HostProcessCollector,
+    RingBuffer,
+    _process_sort_key,
+)
 
 HttpGetTransport = Callable[[str, float], tuple[int, str]]
 SshRunner = Callable[[list[str], float], tuple[int, str, str]]
@@ -87,13 +92,14 @@ _LINUX_PROBE_SCRIPT = (
     "  pmem=round(rss_kb/tot*100.0,1) if tot>0 else 0.0\n"
     "  items.append({'pid':pid,'name':name,'state':state,'rss_mb':round(rss_kb/1024.0,1),'threads':thr,'cpu_pct':pcpu,'mem_pct':pmem})\n"
     " except Exception: pass\n"
-    "top_cpu=sorted(items,key=lambda x:(-x['cpu_pct'],-x['rss_mb'],x['pid']))[:8]\n"
+    "act=[x for x in items if x['cpu_pct']>0]\n"
+    "top_cpu=sorted(act,key=lambda x:(-x['cpu_pct'],-x['rss_mb'],x['pid']))[:8]\n"
     "top_mem=sorted(items,key=lambda x:(-x['rss_mb'],-x['cpu_pct'],x['pid']))[:15]\n"
     "seen=set();procs=[]\n"
     "for it in top_cpu+top_mem:\n"
     " if it['pid'] in seen: continue\n"
     " seen.add(it['pid']);procs.append(it)\n"
-    " if len(procs)>=15: break\n"
+    "procs.sort(key=lambda x:(-x['rss_mb'],-x['cpu_pct'],x['pid']))\n"
     "gpu=None\n"
     "try:\n"
     " r=subprocess.run(['nvidia-smi','--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit','--format=csv,noheader,nounits'],capture_output=True,text=True,timeout=2)\n"
@@ -114,33 +120,31 @@ _SSH_READONLY_PROBE_CMD = f"python3 -c {shlex.quote(_LINUX_PROBE_SCRIPT)}"
 _WINDOWS_PROBE_SCRIPT = (
     "$ProgressPreference='SilentlyContinue';$ErrorActionPreference='SilentlyContinue';"
     "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
-    "$cs=@(Get-CimInstance Win32_Processor);"
-    "$nc=($cs|Measure NumberOfLogicalProcessors -Sum).Sum;if(!$nc){$nc=[Environment]::ProcessorCount};"
-    "$cp=($cs|Measure LoadPercentage -Average).Average;if($null -ne $cp){$cp=[math]::Round([double]$cp,1)};"
-    "$mx=($cs|Measure MaxClockSpeed -Maximum).Maximum;"
-    "$cd=if($mx -gt 0){\"{0} 核 · {1} GHz\" -f [int]$nc,[math]::Round($mx/1000,2)}else{\"{0} 核\" -f [int]$nc};"
-    "$os=Get-CimInstance Win32_OperatingSystem;"
+    "$cs=@(gcim Win32_Processor);"
+    "$nc=[Environment]::ProcessorCount;"
+    "$cp=($cs|measure LoadPercentage -Average).Average;if($cp){$cp=[math]::Round([double]$cp,1)};"
+    "$mx=($cs|measure MaxClockSpeed -Maximum).Maximum;"
+    "$cd=\"{0} 核 · {1} GHz\" -f [int]$nc,[math]::Round($mx/1000,2);"
+    "$os=gcim Win32_OperatingSystem;"
     "$mt=$ma=$mu=$mp=$up=$null;"
     "if($os){$mt=[math]::Round($os.TotalVisibleMemorySize/1024,1);$ma=[math]::Round($os.FreePhysicalMemory/1024,1);"
     "$mu=[math]::Round([math]::Max(0.0,[double]($mt-$ma)),1);if($mt -gt 0){$mp=[math]::Round($mu/$mt*100,1)};"
     "if($os.LastBootUpTime){$up=[math]::Round(((Get-Date)-$os.LastBootUpTime).TotalSeconds,1)}};"
-    "$p1=@{};foreach($p in Get-Process){$p1[$p.Id]=[double]($p.CPU)};"
+    "$p1=@{};foreach($p in Get-Process){$p1[$p.Id]=[double]$p.CPU};"
     "Start-Sleep -Milliseconds 450;"
     "$tb=$mt*1mb;$dn=0.45*[double]$nc;$it=@();"
-    "foreach($p in Get-Process){$c2=[double]($p.CPU);$c1=if($p1.ContainsKey($p.Id)){$p1[$p.Id]}else{$c2};"
-    "$pc=if($dn -gt 0){[math]::Round([math]::Min(100.0,[double]([math]::Max(0.0,[double]($c2-$c1))/$dn*100.0)),1)}else{0.0};"
+    "foreach($p in Get-Process){$c2=[double]$p.CPU;$c1=if($p1.ContainsKey($p.Id)){$p1[$p.Id]}else{$c2};"
+    "$pc=if($dn -gt 0){[math]::Round([math]::Min(100.0,[math]::Max(0.0,($c2-$c1)/$dn*100.0)),1)}else{0.0};"
     "$rb=[double]$p.WorkingSet64;$rm=[math]::Round($rb/1mb,1);"
     "$pm=if($tb -gt 0){[math]::Round($rb/$tb*100.0,1)}else{0.0};"
-    "$it+=[pscustomobject]@{pid=$p.Id;name=$p.ProcessName;state='R';rss_mb=$rm;threads=if($p.Threads){$p.Threads.Count}else{0};cpu_pct=$pc;mem_pct=$pm}};"
-    "if($null -eq $cp){$cp=[math]::Round([math]::Min(100.0,[double](($it|Measure cpu_pct -Sum).Sum)),1)};"
-    "$sn=@{};$pr=@();foreach($x in @($it|Sort cpu_pct,rss_mb -Desc|Select -First 8)+@($it|Sort rss_mb,cpu_pct -Desc|Select -First 15)){"
+    "$it+=[pscustomobject]@{pid=$p.Id;name=$p.ProcessName;state='R';rss_mb=$rm;threads=$p.Threads.Count;cpu_pct=$pc;mem_pct=$pm}};"
+    "if($null -eq $cp){$cp=[math]::Round([math]::Min(100.0,[double](($it|measure cpu_pct -Sum).Sum)),1)};"
+    "$sn=@{};$pr=@();foreach($x in @($it|?{$_.cpu_pct -gt 0}|Sort cpu_pct,rss_mb -Desc|Select -First 8)+@($it|Sort rss_mb,cpu_pct -Desc|Select -First 15)){"
     "if($x -and !$sn[$x.pid]){$sn[$x.pid]=1;$pr+=$x;if($pr.Count -ge 15){break}}};"
     "$g=$null;$rg=& nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit --format=csv,noheader,nounits 2>$null;"
-    "if($LASTEXITCODE -eq 0 -and $rg){$ln=(($rg|Select -First 1)-split ',');if($ln.Count -ge 7){"
-    "$pf={param($s)$v=0.0;if([double]::TryParse($s.Trim(),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v)){[math]::Round($v,1)}else{$null}};"
-    "$vu=& $pf $ln[2];$vt=& $pf $ln[3];$vp=if($null -ne $vu -and $vt -gt 0){[math]::Round([math]::Min(100.0,[double]($vu/$vt*100.0)),1)}else{$null};"
-    "$g=[ordered]@{model=$ln[0].Trim();util_pct=& $pf $ln[1];vram_used_mb=$vu;vram_total_mb=$vt;vram_pct=$vp;temp_c=& $pf $ln[4];power_w=& $pf $ln[5];power_max_w=& $pf $ln[6]}}};"
-    "[ordered]@{cpu_pct=$cp;cpu_cores=[int]$nc;cpu_detail=$cd;mem_total_mb=$mt;mem_used_mb=$mu;mem_available_mb=$ma;mem_used_pct=$mp;uptime_sec=$up;gpu=$g;processes=$pr}|ConvertTo-Json -Compress -Depth 4"
+    "if($LASTEXITCODE -eq 0 -and $rg){$ln=(@($rg)[0]-split ',');if($ln.Count -ge 7){"
+    "$g=[ordered]@{model=$ln[0];util_pct=$ln[1];vram_used_mb=$ln[2];vram_total_mb=$ln[3];temp_c=$ln[4];power_w=$ln[5];power_max_w=$ln[6]}}};"
+    "[ordered]@{cpu_pct=$cp;cpu_cores=[int]$nc;cpu_detail=$cd;mem_total_mb=$mt;mem_used_mb=$mu;mem_available_mb=$ma;mem_used_pct=$mp;uptime_sec=$up;gpu=$g;processes=$pr}|ConvertTo-Json -c -d 4"
 )
 _WINDOWS_PROBE_B64 = base64.b64encode(_WINDOWS_PROBE_SCRIPT.encode("utf-16le")).decode("ascii")
 _SSH_WINDOWS_PROBE_CMD = (
@@ -453,7 +457,12 @@ def _normalize_remote_history(
     return out
 
 
-def _normalize_processes_list(payload: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+def _normalize_processes_list(
+    payload: dict[str, Any],
+    limit: int,
+    *,
+    preserve_both_tops: bool = False,
+) -> list[dict[str, Any]]:
     raw_list = payload.get("processes")
     if not isinstance(raw_list, list):
         return []
@@ -485,18 +494,25 @@ def _normalize_processes_list(payload: dict[str, Any], limit: int) -> list[dict[
             }
         )
     max_items = max(1, int(limit))
+    cpu_quota = min(8, max_items)
+    result_cap = max_items + cpu_quota if preserve_both_tops else max_items
     if len(out) > max_items:
-        cpu_quota = min(8, max_items)
         indexed = list(enumerate(out))
+        # 仅活跃 CPU（cpu_pct > 0）才占用 CPU 配额，避免全零进程挤掉内存大户
+        active_cpu = [
+            pair
+            for pair in indexed
+            if pair[1]["cpu_pct"] is not None and pair[1]["cpu_pct"] > 0
+        ]
         top_cpu = sorted(
-            indexed,
+            active_cpu,
             key=lambda pair: (
-                -(pair[1]["cpu_pct"] if pair[1]["cpu_pct"] is not None else -1.0),
+                -float(pair[1]["cpu_pct"]),
                 -pair[1]["rss_mb"],
                 pair[1]["pid"],
             ),
         )[:cpu_quota]
-        top_mem = sorted(indexed, key=lambda pair: (-pair[1]["rss_mb"], pair[1]["pid"]))
+        top_mem = sorted(indexed, key=lambda pair: _process_sort_key(pair[1]))[:max_items]
         seen_idx: set[int] = set()
         selected: list[dict[str, Any]] = []
         for idx, proc in (*top_cpu, *top_mem):
@@ -504,11 +520,11 @@ def _normalize_processes_list(payload: dict[str, Any], limit: int) -> list[dict[
                 continue
             seen_idx.add(idx)
             selected.append(proc)
-            if len(selected) >= max_items:
+            if len(selected) >= result_cap:
                 break
         out = selected
-    out.sort(key=lambda p: (-p["rss_mb"], p["pid"]))
-    return out[:max_items]
+    out.sort(key=_process_sort_key)
+    return out[:result_cap]
 
 
 def _build_ssh_setup_hint(device: DeviceRecord) -> str | None:
@@ -547,9 +563,15 @@ class TelemetryCollector:
         self._host_metrics = (
             HostMetricsCollector() if host_metrics_collector is None else host_metrics_collector
         )
-        self._process_collector = (
-            HostProcessCollector() if process_collector is None else process_collector
-        )
+        if process_collector is None:
+            default_process_collector = HostProcessCollector()
+            self._process_collector: ProcessListFn = (
+                lambda limit: default_process_collector(
+                    limit, preserve_both_tops=True
+                )
+            )
+        else:
+            self._process_collector = process_collector
         self._http_transport = _default_http_get if http_transport is None else http_transport
         self._ssh_runner = _default_ssh_runner if ssh_runner is None else ssh_runner
         try:
@@ -709,7 +731,9 @@ class TelemetryCollector:
             )
             base["status"] = "ok"
             base["metrics"] = metrics
-            base["processes"] = _normalize_processes_list(payload, self._process_top_n)
+            base["processes"] = _normalize_processes_list(
+                payload, self._process_top_n, preserve_both_tops=True
+            )
             return base, remote_history
 
         if mode == "ssh_readonly":
@@ -790,7 +814,9 @@ class TelemetryCollector:
             base["metrics"] = _normalize_metrics_dict(
                 payload, fallback_gpu_model=device.gpu_model
             )
-            base["processes"] = _normalize_processes_list(payload, self._process_top_n)
+            base["processes"] = _normalize_processes_list(
+                payload, self._process_top_n, preserve_both_tops=True
+            )
             return base, []
 
         base["status"] = "unconfigured"

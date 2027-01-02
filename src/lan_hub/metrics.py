@@ -328,6 +328,13 @@ def _parse_int_leading(raw: str | None, default: int = 0) -> int:
         return default
 
 
+def _process_sort_key(item: dict[str, Any]) -> tuple[float, float, int]:
+    """确定排序键：rss_mb 降序 -> cpu_pct 降序（None 视作 -1.0）-> pid 升序。"""
+    cpu_raw = item.get("cpu_pct")
+    cpu_rank = float(cpu_raw) if cpu_raw is not None else -1.0
+    return (-float(item.get("rss_mb") or 0.0), -cpu_rank, int(item.get("pid") or 0))
+
+
 def _collect_processes_snapshot(
     proc_root: Path,
     limit: int,
@@ -335,6 +342,7 @@ def _collect_processes_snapshot(
     include_usage: bool,
     prev_proc_ticks: dict[int, int] | None = None,
     total_cpu_delta: int | None = None,
+    preserve_both_tops: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[int, int]]:
     max_items = max(1, int(limit))
     try:
@@ -396,13 +404,20 @@ def _collect_processes_snapshot(
             item["cpu_pct"] = cpu_pct
         processes.append(item)
 
+    cpu_quota = min(8, max_items)
+    result_cap = max_items + cpu_quota if (include_usage and preserve_both_tops) else max_items
     if include_usage and len(processes) > max_items:
-        cpu_quota = min(8, max_items)
+        # 仅活跃 CPU（cpu_pct > 0）才占用 CPU 配额，避免全零进程挤掉内存大户
+        active_cpu = [
+            item
+            for item in processes
+            if item.get("cpu_pct") is not None and item["cpu_pct"] > 0
+        ]
         top_cpu = sorted(
-            processes,
-            key=lambda item: (-(item.get("cpu_pct") or 0.0), -item["rss_mb"], item["pid"]),
+            active_cpu,
+            key=lambda item: (-float(item["cpu_pct"]), -float(item["rss_mb"]), int(item["pid"])),
         )[:cpu_quota]
-        top_mem = sorted(processes, key=lambda item: (-item["rss_mb"], item["pid"]))
+        top_mem = sorted(processes, key=_process_sort_key)[:max_items]
         seen_pids: set[int] = set()
         selected: list[dict[str, Any]] = []
         for proc in (*top_cpu, *top_mem):
@@ -410,12 +425,12 @@ def _collect_processes_snapshot(
                 continue
             seen_pids.add(proc["pid"])
             selected.append(proc)
-            if len(selected) >= max_items:
+            if len(selected) >= result_cap:
                 break
         processes = selected
 
-    processes.sort(key=lambda item: (-item["rss_mb"], item["pid"]))
-    return processes[:max_items], curr_ticks_map
+    processes.sort(key=_process_sort_key)
+    return processes[:result_cap], curr_ticks_map
 
 
 def collect_top_processes(
@@ -423,12 +438,14 @@ def collect_top_processes(
     limit: int = 15,
     *,
     include_usage: bool = False,
+    preserve_both_tops: bool = False,
 ) -> list[dict[str, Any]]:
-    """纯标准库只读解析 /proc/<pid>/{comm,stat,status}，按 rss_mb 降序返回前 N 条。"""
+    """纯标准库只读解析 /proc/<pid>/{comm,stat,status}，按确定排序键返回前 N 条。"""
     processes, _ = _collect_processes_snapshot(
         proc_root,
         limit,
         include_usage=include_usage,
+        preserve_both_tops=preserve_both_tops,
     )
     return processes
 
@@ -442,7 +459,12 @@ class HostProcessCollector:
         self._prev_total_ticks: int | None = None
         self._prev_proc_ticks: dict[int, int] = {}
 
-    def __call__(self, limit: int = 15) -> list[dict[str, Any]]:
+    def __call__(
+        self,
+        limit: int = 15,
+        *,
+        preserve_both_tops: bool = False,
+    ) -> list[dict[str, Any]]:
         cpu_times = read_cpu_times(self._proc_root)
         curr_total = cpu_times[0] if cpu_times is not None else None
         with self._lock:
@@ -458,6 +480,7 @@ class HostProcessCollector:
             include_usage=True,
             prev_proc_ticks=prev_procs,
             total_cpu_delta=total_delta,
+            preserve_both_tops=preserve_both_tops,
         )
         with self._lock:
             if curr_total is not None:
